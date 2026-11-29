@@ -1,6 +1,6 @@
-# Chapter 14 — TypeORM Transactions & Concurrency
+# Chapter 19 — TypeORM Transactions & Concurrency
 
-One of the most important chapters for a Tech Lead interview — database knowledge becomes real backend-system design here. Connects TypeORM to the PostgreSQL transaction concepts from [Chapter 6](06-transactions-acid-concurrency.md).
+One of the most important chapters for a Tech Lead interview — database knowledge becomes real backend-system design here. Connects TypeORM to the PostgreSQL transaction concepts from [Chapter 8](../../databases/postgressql/08-transactions-acid-mvcc.md).
 
 ---
 
@@ -73,7 +73,7 @@ Global repository    → normal DB connection
 Transaction manager  → transaction connection/context
 ```
 
-(See [Chapter 6 §23](06-transactions-acid-concurrency.md).)
+(See [Chapter 8 §23](../../databases/postgressql/08-transactions-acid-mvcc.md).)
 
 ---
 
@@ -411,7 +411,7 @@ ON CONFLICT (idempotency_key)
 DO NOTHING;
 ```
 
-The database itself enforces the invariant (see [Chapter 9 §18-20](09-window-functions-upsert-interview-queries.md)).
+The database itself enforces the invariant (see [Chapter 13 §18-20](../../databases/postgressql/13-window-functions-upsert-interview-queries.md)).
 
 ---
 
@@ -487,7 +487,7 @@ Must multiple changes succeed together?
 
 ---
 
-## Chapter 14 summary
+## Chapter 19 summary
 
 ```text
 TypeORM transaction → dataSource.transaction() → transaction manager → COMMIT / ROLLBACK
@@ -549,8 +549,23 @@ Place Order
 
 What would you keep inside the transaction, and what would you keep outside?
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — **D.** A is a race: both requests read `stock = 1` and both save. B (`UPDATE products SET stock = stock - 1 WHERE id = $1 AND stock > 0`, then check affected rows) is the simplest and fastest when the decision fits in one statement. C (`SELECT ... FOR UPDATE` inside a transaction) is needed when you must read the row, apply more complex logic (several products, limits per user), then write. Both keep the database as the arbiter, and a `CHECK (stock >= 0)` is the backstop.
+
+**Q2** — If it's inside a transaction, a slow Stripe call holds a DB connection and any row locks for seconds, which exhausts the pool under load. If it's not in a transaction, the data read before the charge can be stale, and a crash after charging but before `save` leaves money taken with no record. Instead: write an order or payment intent (`PENDING`) in a short transaction, call Stripe **outside** with an idempotency key, then record the result in another short transaction. Webhooks and reconciliation handle crashes ([Chapter 26](../../databases/postgressql/26-distributed-transactions-saga.md)).
+
+**Q3** — Pessimistic: lock the row up front (`FOR UPDATE`), so others wait. Good for high contention. Optimistic: `@VersionColumn`. Updates include `WHERE version = $n`, and 0 affected rows means a conflict, so retry or report it. No locks held, good when conflicts are rare.
+
+**Q4** — Store processed events in a table with a **unique** constraint on the provider's event ID: `INSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING`. Do that insert **in the same transaction** as the payment update. If the insert affected 0 rows, it's a duplicate, so return `200` and do nothing. Also make the state change itself idempotent (`UPDATE payments SET status = 'SUCCESS' WHERE id = $1 AND status = 'PENDING'`).
+
+**Q5** — **Inside one short DB transaction:** create the order (`PENDING`), reserve inventory with atomic conditional `UPDATE`s (locking products in a consistent order), create the order items with `price_at_purchase`, create the payment record (`PENDING`, with idempotency key), and write an **outbox** event. **Outside:** calling the payment provider, sending emails or notifications, and publishing to queues. A worker reads the outbox and calls the provider. The provider webhook then finalises the payment and order in another short transaction, or releases the inventory on failure.
+
+</details>
+
 ---
 
-## Next → Chapter 15 — TypeORM Migrations & Production Database Changes
-
-Migrations vs `synchronize`, generating migrations, writing migrations manually, zero-downtime schema changes, adding columns safely, indexes on large tables, rollback strategy, and how a Tech Lead handles production DB deployments.
+<!-- nav -->
+[← 18 TypeORM QueryBuilder](18-typeorm-querybuilder.md) · [Index](../../databases/postgressql/index.md) · [20 TypeORM Migrations →](20-typeorm-migrations-production.md)

@@ -1,4 +1,4 @@
-# Chapter 9 — Advanced SQL: Window Functions, UPSERT & Interview Queries
+# Chapter 13 — Advanced SQL: Window Functions, UPSERT & Interview Queries
 
 Where senior backend / Tech Lead interviews get much more interesting. Already covered: `SELECT`, `WHERE`, `JOIN`, `GROUP BY`, `HAVING`, subqueries, CTEs, indexes, `EXPLAIN`. Now: SQL features that solve complex problems without multiple queries in application code.
 
@@ -558,7 +558,7 @@ This is why `WHERE SUM(amount) > 10000` doesn't work — the aggregate hasn't be
 
 ---
 
-## Chapter 9 challenge
+## Chapter 13 challenge
 
 ### Q1
 Given `employees(id, name, department, salary)`, find the second-highest distinct salary.
@@ -578,10 +578,56 @@ Why is `SELECT → check → INSERT` unsafe for "create user if email doesn't ex
 ### Q6 — Tech Lead
 `users.email UNIQUE`. Two API requests arrive simultaneously with the same email. How do you guarantee only one user gets created?
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1**
+
+```sql
+SELECT salary
+FROM (
+    SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) AS rnk
+    FROM employees
+) t
+WHERE rnk = 2
+LIMIT 1;
+```
+
+On the sample data this returns `100000` (two people share the top salary of `120000`). Alternative: `SELECT MAX(salary) FROM employees WHERE salary < (SELECT MAX(salary) FROM employees);`
+
+**Q2**
+
+```sql
+SELECT department, name, salary
+FROM (
+    SELECT *, RANK() OVER (PARTITION BY department ORDER BY salary DESC) AS rnk
+    FROM employees
+) t
+WHERE rnk = 1;
+```
+
+`RANK` returns **all** tied top earners (Engineering has two). Use `ROW_NUMBER` for exactly one per department. In PostgreSQL there's also `SELECT DISTINCT ON (department) * FROM employees ORDER BY department, salary DESC;`.
+
+**Q3**
+
+```sql
+SELECT DISTINCT ON (user_id) id, user_id, amount, created_at
+FROM orders
+ORDER BY user_id, created_at DESC, id DESC;
+```
+
+Or `ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC) = 1`. Index `(user_id, created_at DESC)` for large tables.
+
+**Q4** — For salaries `120, 120, 100`: `ROW_NUMBER` gives `1, 2, 3` (always unique, ties broken arbitrarily). `RANK` gives `1, 1, 3` (ties share a rank, then it skips). `DENSE_RANK` gives `1, 1, 2` (ties share a rank, no gaps).
+
+**Q5** — Between the `SELECT` (no row found) and the `INSERT`, another request can insert the same email, so both inserts proceed, or one fails with an unhandled error. `INSERT ... ON CONFLICT (email) DO NOTHING / DO UPDATE` is a single atomic statement that relies on the unique index, so the database decides the outcome correctly under concurrency.
+
+**Q6** — The `UNIQUE` constraint is the guarantee: only one `INSERT` can succeed and the other gets a unique violation (`23505`). Make that path deliberate: use `INSERT ... ON CONFLICT (email) DO NOTHING RETURNING id`. If no row comes back, the user already exists, so return the existing user (`200`/`409`) rather than a `500`. For repeated client retries, also use an idempotency key.
+
+</details>
+
 ---
 
-## Next chapter: PostgreSQL Schema Design & Production Patterns
-
-Shifting from individual SQL queries to architecture: normalization, denormalization, UUID vs BIGINT, soft delete, audit fields, timestamps, ENUM vs VARCHAR, JSONB, database constraints, foreign keys, cascades, idempotency, multi-tenant schemas.
-
-Then the TypeORM section begins — building these concepts in NestJS and covering the TypeORM questions interviewers commonly ask.
+<!-- nav -->
+[← 12 Advanced Query Optimization](12-advanced-query-optimization.md) · [Index](index.md) · [14 JSONB, Arrays & Search →](14-jsonb-arrays-search-extensions.md)

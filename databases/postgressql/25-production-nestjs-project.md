@@ -1,4 +1,4 @@
-# Chapter 18 — Build a Production NestJS + PostgreSQL + TypeORM Project
+# Chapter 25 — Build a Production NestJS + PostgreSQL + TypeORM Project
 
 Putting everything together into a realistic e-commerce/order backend: Users, Products, Orders, Order Items, Payments, Inventory — with PostgreSQL, NestJS, TypeORM, transactions, indexes, idempotency, concurrency protection, pagination, migrations, and QueryBuilder.
 
@@ -99,7 +99,7 @@ Order → 1:N (or 1:1 by business rule) → Payment
 
 ## 3. Why `OrderItem` exists
 
-Not just `Order → products[]`. Product price today (₹1,000) can differ from purchase-time price. Customer buys 2 units at ₹1,000; later the product price changes to ₹1,500 — the historical order must still show 2 × ₹1,000. Hence `order_items.unit_price` is essential (see [Chapter 5 §19](05-relationships-database-design.md)).
+Not just `Order → products[]`. Product price today (₹1,000) can differ from purchase-time price. Customer buys 2 units at ₹1,000; later the product price changes to ₹1,500 — the historical order must still show 2 × ₹1,000. Hence `order_items.unit_price` is essential (see [Chapter 6 §19](06-relationships-database-design.md)).
 
 ---
 
@@ -368,7 +368,7 @@ WHERE id = :productId
 AND stock >= :quantity;
 ```
 
-(See also [Chapter 14 §10](14-typeorm-transactions-concurrency.md).)
+(See also [Chapter 19 §10](../../orms/typeorm/19-typeorm-transactions-concurrency.md).)
 
 ---
 
@@ -514,7 +514,7 @@ const [orders, total] = await orderRepository.findAndCount({
 });
 ```
 
-For very large datasets, use keyset/cursor pagination instead ([Chapter 16 §10](16-typeorm-performance-architecture.md)).
+For very large datasets, use keyset/cursor pagination instead ([Chapter 21 §10](../../orms/typeorm/21-typeorm-performance-architecture.md)).
 
 ---
 
@@ -583,7 +583,7 @@ if (existing) {
 await paymentRepository.save(...);
 ```
 
-Two requests can race. `UNIQUE(idempotency_key)` is the actual database guarantee (see [Chapter 9 §20](09-window-functions-upsert-interview-queries.md)).
+Two requests can race. `UNIQUE(idempotency_key)` is the actual database guarantee (see [Chapter 13 §20](13-window-functions-upsert-interview-queries.md)).
 
 ---
 
@@ -800,7 +800,7 @@ Demonstrates system thinking, not just TypeORM syntax.
 
 ---
 
-## Chapter 18 challenge
+## Chapter 25 challenge
 
 **Scenario**: `Product A, stock = 1, price = ₹1,000`. Two users simultaneously `POST /orders` for `{ "items": [{ "productId": "A", "quantity": 1 }] }` at exactly the same time.
 
@@ -810,8 +810,44 @@ Design the flow. Think about: transaction, atomic UPDATE, affectedRows, order cr
 
 Then the harder version: what changes if payment must also happen before the order is considered successful?
 
+
+<details>
+<summary>Answers</summary>
+
+**Basic version (no payment yet)**
+
+```text
+POST /orders
+  └── BEGIN
+        1. UPDATE products SET stock = stock - 1
+           WHERE id = 'A' AND stock >= 1
+           RETURNING price                       -- atomic check-and-decrement
+        2. affectedRows = 0  →  ROLLBACK, return 409 "out of stock"
+        3. INSERT INTO orders (user_id, status, total) VALUES ($user, 'CONFIRMED', 1000)
+        4. INSERT INTO order_items (order_id, product_id, quantity, unit_price)
+           VALUES ($order, 'A', 1, $price_from_step_1)
+      COMMIT
+```
+
+- Both requests run step 1. The second **waits** on the first's row lock, then re-evaluates `stock >= 1` against the committed `stock = 0`, so it updates 0 rows and rolls back.
+- `unit_price` comes from the row that was locked and updated, not from the request body, so the successful order records ₹1,000.
+- `CHECK (stock >= 0)` is the database-level backstop. Any error in steps 3–4 rolls back the stock decrement too.
+- Indexes: the primary key on `products(id)` serves step 1, and `orders(user_id, created_at)` serves order history. With multiple items, update products in a consistent `id` order to avoid deadlocks.
+
+**Harder version: payment must succeed first**
+
+You can't hold the transaction open while calling the payment provider. Split it into steps (a saga):
+
+1. **Reserve:** in one short transaction, decrement stock, create the order as `PENDING_PAYMENT` with an expiry (`reserved_until = now() + 15 min`), create the items, a payment record (`PENDING`, idempotency key) and an outbox event.
+2. **Pay:** outside the transaction, a worker calls the provider with the idempotency key.
+3. **Confirm:** a webhook arrives (deduplicated via `processed_events`). In one transaction: `UPDATE orders SET status = 'PAID' WHERE id = $1 AND status = 'PENDING_PAYMENT'`, and mark the payment `SUCCESS`.
+4. **Compensate:** on failure or expiry, a job sets the order to `CANCELLED` and returns the stock (`stock = stock + 1`) in one transaction, guarded by the status check so it happens only once.
+
+"Out of stock" is still decided by step 1, so the second user is rejected immediately rather than after a failed payment.
+
+</details>
+
 ---
 
-## Next → Chapter 19 — Distributed Transactions & Saga Pattern
-
-PostgreSQL transaction vs distributed transaction → payment failures → inventory reservation → Saga → compensating actions → Outbox → idempotent consumers → retries → dead-letter queues → exactly-once vs at-least-once delivery.
+<!-- nav -->
+[← 24 Production PostgreSQL](24-production-postgresql-typeorm.md) · [Index](index.md) · [26 Distributed Transactions & Saga →](26-distributed-transactions-saga.md)

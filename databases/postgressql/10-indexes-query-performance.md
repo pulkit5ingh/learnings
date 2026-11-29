@@ -1,4 +1,4 @@
-# Chapter 7 — PostgreSQL Indexes & Query Performance
+# Chapter 10 — PostgreSQL Indexes & Query Performance
 
 A high-priority Tech Lead interview topic. Coming from MongoDB indexes, the concepts are easy — the important part is understanding **how PostgreSQL chooses an index and how to prove whether an index actually helps**.
 
@@ -358,7 +358,7 @@ LEFT JOIN orders o
     ON o.user_id = u.id;
 ```
 
-Or another carefully designed query. Covered in depth again with TypeORM.
+Or another carefully designed query. N+1 in TypeORM: [Chapter 17 §14–15](../../orms/typeorm/17-typeorm-relationships.md) and [Chapter 21 §3](../../orms/typeorm/21-typeorm-performance-architecture.md).
 
 ---
 
@@ -430,7 +430,31 @@ export class Order {
 
 ---
 
-## Chapter 7 challenge
+## 27. Indexes, MVCC and VACUUM
+
+Indexes are affected by MVCC too ([Chapter 8 §26–27](08-transactions-acid-mvcc.md)):
+
+- **Every `UPDATE` creates a new row version**, and normally every index on the table gets a new entry pointing to it. More indexes mean slower writes and more bloat.
+- **HOT updates (Heap-Only Tuple):** if the update changes **no indexed column** and there's free space on the same page, PostgreSQL skips the index updates entirely. This is one more reason not to index columns that change constantly, such as `last_seen_at`.
+- **Index-only scans need the visibility map.** An index entry doesn't say whether its row version is visible, so PostgreSQL checks the *visibility map*, which VACUUM maintains. On a table that hasn't been vacuumed recently, an "Index Only Scan" still visits the table (look for `Heap Fetches: 12345` in `EXPLAIN ANALYZE`).
+- **Indexes bloat** after heavy updates and deletes. Rebuild without blocking writes:
+
+```sql
+REINDEX INDEX CONCURRENTLY idx_orders_user_id;
+```
+
+Find indexes that are never used (candidates to drop):
+
+```sql
+SELECT relname AS table, indexrelname AS index, idx_scan, pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM pg_stat_user_indexes
+WHERE idx_scan = 0
+ORDER BY pg_relation_size(indexrelid) DESC;
+```
+
+---
+
+## Chapter 10 challenge
 
 ```text
 orders
@@ -476,10 +500,41 @@ The query suddenly becomes slow after the table grows from 1 million to 100 mill
 ### Q5 — TypeORM
 How would you represent the composite index `(user_id, created_at)` in a TypeORM entity?
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1**
+
+```sql
+CREATE INDEX idx_orders_user_status_created
+ON orders (user_id, status, created_at DESC);
+```
+
+Equality columns first (`user_id`, `status`), then the sort column. PostgreSQL jumps to exactly this user's PAID orders, already in `created_at DESC` order, and stops after 20 entries: no sort, no scanning other users. If most queries are always `status = 'PAID'`, a partial index is smaller still: `ON orders (user_id, created_at DESC) WHERE status = 'PAID'`.
+
+**Q2** — A B-tree is sorted by the first column, then the second within it, and so on. `(user_id, status, created_at)` keeps one user's rows together, sorted. `(created_at, user_id)` scatters them across the whole time range, so PostgreSQL would read far more entries. The leftmost-prefix rule follows from this: the index helps `WHERE user_id = ?` but not `WHERE status = ?` alone.
+
+**Q3** — Usually not. PostgreSQL could combine them with a BitmapAnd, but that still fetches every PAID row for the user, then sorts by `created_at`, and can't stop early after 20. `status` alone has low selectivity (a few distinct values), so `idx2` is rarely useful. `idx3` only helps the sort, not the filter. Three indexes also triple the write cost. One composite index that matches the query is better.
+
+**Q4** — Run `EXPLAIN (ANALYZE, BUFFERS)` and look at: whether it's still using the index, estimated vs actual rows (stale statistics → `ANALYZE orders`), whether a few heavy users have far more rows than average (skew), whether a `Sort` appeared, buffer reads (is the index still in memory?), table and index bloat (dead tuples, last autovacuum), and lock waits. Only then consider schema changes such as partitioning.
+
+**Q5**
+
+```ts
+@Entity('orders')
+@Index('idx_orders_user_created', ['userId', 'createdAt'])
+export class Order {
+  @Column({ name: 'user_id' }) userId: string;
+  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+}
+```
+
+TypeORM's decorator doesn't express `DESC` per column (B-trees can scan backwards, so it rarely matters), `INCLUDE`, or `CONCURRENTLY`. For those, write the index in a migration with raw SQL.
+
+</details>
+
 ---
 
-## Next chapter: `EXPLAIN ANALYZE` in depth
-
-Reading PostgreSQL query plans: `Seq Scan`, `Index Scan`, `Index Only Scan`, `Bitmap Heap Scan`, `Nested Loop`, `Hash Join`, `Merge Join`, `Sort`, `Aggregate`, `cost`, `rows`, `actual time`.
-
-This is where the thinking shifts from writing SQL to debugging a production PostgreSQL database.
+<!-- nav -->
+[← 09 Concurrency & Locking](09-advanced-concurrency-locking.md) · [Index](index.md) · [11 EXPLAIN ANALYZE →](11-explain-analyze-query-optimization.md)

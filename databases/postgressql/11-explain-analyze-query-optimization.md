@@ -1,4 +1,4 @@
-# Chapter 8 — EXPLAIN ANALYZE & Query Optimization
+# Chapter 11 — EXPLAIN ANALYZE & Query Optimization
 
 Real Tech Lead territory. Knowing SQL is one thing; answering "this query takes 8 seconds in production, what's wrong?" is a much more valuable skill.
 
@@ -381,7 +381,7 @@ Covered more thoroughly once QueryBuilder is reached.
 
 ---
 
-## Chapter 8 challenge
+## Chapter 11 challenge
 
 ```sql
 orders (
@@ -419,10 +419,32 @@ What would you run to investigate whether PostgreSQL actually benefits from your
 ### Q5 — Tech Lead
 The query plan shows `Nested Loop`, `loops = 5,000,000`. Would you immediately say "Nested Loop is bad"? Why or why not?
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — `CREATE INDEX ON orders (user_id, status, created_at DESC);` (or the partial index `(user_id, created_at DESC) WHERE status = 'PAID'`). Optionally add `INCLUDE (amount)` to make it an index-only scan.
+
+**Q2** — The composite index finds exactly the matching rows **in the required order**, so the `LIMIT 20` stops after 20 index entries. Separate indexes need a bitmap combination, fetch every matching row, then sort. They can't stop early.
+
+**Q3**
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, amount, created_at FROM orders
+WHERE user_id = 100 AND status = 'PAID'
+ORDER BY created_at DESC LIMIT 20;
+```
+
+Compare before and after creating the index: the plan node (Index Scan vs Seq Scan + Sort), `actual time`, `rows`, and buffer reads. Run it a few times (cold vs warm cache), and test with a heavy user and a light user.
+
+**Q4** — The planner's statistics are badly wrong, so it chose its plan for 20 rows and got 4 million: the wrong join type, or an index scan that should be a seq scan. Run `ANALYZE orders;`, raise the statistics target for skewed columns (`ALTER TABLE orders ALTER COLUMN user_id SET STATISTICS 1000;`), or add extended statistics for correlated columns ([Chapter 12](12-advanced-query-optimization.md)).
+
+**Q5** — No. A Nested Loop is excellent when the outer side is small and each inner lookup uses an index. 5,000,000 loops means the inner side ran 5M times, which points to a likely misestimate (the planner expected few outer rows) or a missing index on the inner join column. Check estimated vs actual rows on the outer node and the per-loop time of the inner node first. The fix is usually better statistics or an index, not "banning" Nested Loop.
+
+</details>
+
 ---
 
-## Next: Chapter 9 — Advanced PostgreSQL Queries
-
-`CASE`, `COALESCE`, `NULLIF`, `DISTINCT ON`, Window Functions (`ROW_NUMBER()`, `RANK()`, `LAG()`, `LEAD()`), Subqueries, CTEs, Recursive CTEs, `UPSERT` / `ON CONFLICT`.
-
-Classic interview questions to solve: find the second-highest salary; find the highest-paid employee in each department; find users who made purchases on consecutive days; insert a user without creating a duplicate if the email already exists.
+<!-- nav -->
+[← 10 Indexes](10-indexes-query-performance.md) · [Index](index.md) · [12 Advanced Query Optimization →](12-advanced-query-optimization.md)

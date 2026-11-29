@@ -1,4 +1,4 @@
-# Chapter 25 — Senior Backend / Tech Lead Capstone
+# Chapter 27 — Senior Backend / Tech Lead Capstone
 
 The final chapter. Combining everything into one realistic production system: a high-scale e-commerce Order + Payment + Inventory platform using NestJS + TypeORM + PostgreSQL.
 
@@ -302,7 +302,7 @@ AND stock >= $1;
 
 Don't do `BEGIN → Reserve inventory → Create order → Call Stripe → COMMIT`. If Stripe takes 5 seconds, the transaction holds a connection, locks, and transaction state for those 5 seconds.
 
-Instead: `DB Transaction → COMMIT → Payment Worker → Stripe` (see [Chapter 14 §6](14-typeorm-transactions-concurrency.md), [Chapter 19](19-distributed-transactions-saga.md)).
+Instead: `DB Transaction → COMMIT → Payment Worker → Stripe` (see [Chapter 19 §6](../../orms/typeorm/19-typeorm-transactions-concurrency.md), [Chapter 26](26-distributed-transactions-saga.md)).
 
 ---
 
@@ -497,7 +497,7 @@ A powerful production pattern.
 
 ## 29. Exactly-Once?
 
-The architecture doesn't depend on true exactly-once execution. Instead: at-least-once delivery + idempotent consumers + idempotency keys + unique constraints = **effectively-once business behavior** for operations designed to be idempotent. Much more realistic (see [Chapter 19 §14-15](19-distributed-transactions-saga.md)).
+The architecture doesn't depend on true exactly-once execution. Instead: at-least-once delivery + idempotent consumers + idempotency keys + unique constraints = **effectively-once business behavior** for operations designed to be idempotent. Much more realistic (see [Chapter 26 §14-15](26-distributed-transactions-saga.md)).
 
 ---
 
@@ -654,21 +654,26 @@ With: transactions, indexes, constraints, idempotency, Saga, retries, DLQ, cachi
 ## The full PostgreSQL + TypeORM journey
 
 ```text
-01  PostgreSQL Mental Model            14  TypeORM Transactions
-02  Tables & CRUD                      15  Migrations
-03  JOINs                              16  TypeORM Performance
-04  Aggregations                       17  Advanced PostgreSQL
-05  Relationships                      18  Production Project
-06  Transactions & ACID                19  Saga & Distributed Transactions
-07  Indexes                            20  Concurrency & Locking
-08  EXPLAIN ANALYZE                    21  Query Optimization
-09  Advanced SQL                       22  JSONB / FTS / Extensions
-10  Production Schema Design           23  Scaling & Architecture
-11  TypeORM Fundamentals               24  Production PostgreSQL
-12  TypeORM Relationships              25  Senior Backend Capstone
-13  QueryBuilder
+Basics       01 Intro & MongoDB mental model   02 Tables & CRUD      03 JOINs
+             04 Aggregations & CTEs            05 NULLs, views & constraints
+Design       06 Relationships & normal forms   07 Production schema design
+Correctness  08 Transactions, ACID & MVCC      09 Concurrency & locking
+Performance  10 Indexes                        11 EXPLAIN ANALYZE    12 Advanced optimization
+Features     13 Window functions & UPSERT      14 JSONB, arrays & search
+             15 Views, functions & triggers
+TypeORM      16 Fundamentals  17 Relationships  18 QueryBuilder  19 Transactions
+             20 Migrations    21 Performance
+Operations   22 Roles, psql & tooling          23 Scaling            24 Production PostgreSQL
+Capstone     25 Production project             26 Sagas              27 Senior Backend capstone
 ```
+
+Full index with links: [index.md](index.md)
 
 Course complete.
 
 Next phase for interview readiness: 50 Senior-level interview questions → SQL coding problems → concurrency problems → system design → debugging scenarios → mock Senior Backend interview.
+
+---
+
+<!-- nav -->
+[← 26 Distributed Transactions & Saga](26-distributed-transactions-saga.md) · [Index](index.md)

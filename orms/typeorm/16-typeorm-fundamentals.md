@@ -1,4 +1,4 @@
-# Chapter 11 — TypeORM Fundamentals
+# Chapter 16 — TypeORM Fundamentals
 
 Learning TypeORM by mapping every concept to what's already known from MongoDB/Mongoose.
 
@@ -134,7 +134,7 @@ phone?: string;
 balance: string;
 ```
 
-For money: prefer `NUMERIC`, not floating-point types (see [Chapter 3](03-tables-datatypes-crud.md)).
+For money: prefer `NUMERIC`, not floating-point types (see [Chapter 2](../../databases/postgressql/02-tables-datatypes-crud.md)).
 
 ---
 
@@ -474,7 +474,7 @@ TypeOrmModule.forRoot({
 Automatically tries to synchronize entities with the database schema.
 
 - **Development** — can be convenient.
-- **Production** — generally do not use it. Use **migrations** instead (covered later).
+- **Production** — generally do not use it. Use **migrations** instead ([Chapter 20](20-typeorm-migrations-production.md)).
 
 ---
 
@@ -505,7 +505,7 @@ Mongo aggregation pipeline → TypeORM QueryBuilder / raw SQL
 
 ---
 
-## Chapter 11 interview questions
+## Chapter 16 interview questions
 
 1. What's the difference between `save()`, `insert()`, and `update()` in TypeORM?
 2. What's the difference between `delete()` and `remove()`?
@@ -514,17 +514,20 @@ Mongo aggregation pipeline → TypeORM QueryBuilder / raw SQL
 5. What SQL would TypeORM approximately generate for `repository.findOneBy({ email });`?
 6. If you need to update one field and don't need the existing entity, would you use `findOne() + save()` or `update()`? Why?
 
+
+<details>
+<summary>Answers</summary>
+
+1. `save()` checks whether the entity exists (usually a `SELECT` by primary key), then `INSERT`s or `UPDATE`s it. It runs entity listeners and cascades, and returns the entity. `insert()` is a direct `INSERT` with no existence check, no cascades, and it's faster. `update(criteria, partial)` is a direct `UPDATE ... WHERE` without loading the entity.
+2. `delete(criteria)` runs `DELETE ... WHERE` directly, with no entity loaded, no listeners and no cascades. `remove(entity)` takes loaded entities, runs `@BeforeRemove`/`@AfterRemove` listeners and ORM-level cascades, then deletes.
+3. TypeORM alters the live schema to match the entities on startup. A renamed property can **drop a column and its data**, changes aren't reviewed or versioned, and multiple instances starting at once can race. Use migrations ([Chapter 20](20-typeorm-migrations-production.md)).
+4. The `@Entity('users')` class maps to a table, each `@Column` to a column (with type, nullability and name, e.g. `name: 'created_at'` for snake_case), `@PrimaryGeneratedColumn` to the primary key, and relation decorators to foreign keys. One entity instance is one row.
+5. Approximately `SELECT "User"."id", "User"."email", ... FROM "users" "User" WHERE "User"."email" = $1 LIMIT 1`, with `email` passed as a parameter.
+6. `update()`. It's one `UPDATE ... WHERE id = $1` round trip instead of a `SELECT` plus an `UPDATE`, and it avoids a read-modify-write race on other columns. Use `findOne() + save()` only when you need the entity's listeners, validation or cascades, or its current state.
+
+</details>
+
 ---
 
-## Next: Chapter 12 — TypeORM Relationships
-
-Building:
-
-```text
-User
- └── Orders
-      └── OrderItems
-           └── Product
-```
-
-`@OneToMany`, `@ManyToOne`, `@OneToOne`, `@ManyToMany`, `@JoinColumn`, `@JoinTable`, eager/lazy loading, JOINs, and the N+1 problem.
+<!-- nav -->
+[← 15 Views, Functions & Triggers](../../databases/postgressql/15-views-functions-triggers.md) · [Index](../../databases/postgressql/index.md) · [17 TypeORM Relationships →](17-typeorm-relationships.md)

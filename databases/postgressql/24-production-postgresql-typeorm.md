@@ -54,7 +54,7 @@ TypeOrmModule.forRoot({
 });
 ```
 
-The most important setting: `synchronize: false`. Never rely on `synchronize: true` for production — TypeORM may attempt schema changes automatically, and production database changes should be controlled through migrations (see [Chapter 15 §3](15-typeorm-migrations-production.md)).
+The most important setting: `synchronize: false`. Never rely on `synchronize: true` for production — TypeORM may attempt schema changes automatically, and production database changes should be controlled through migrations (see [Chapter 20 §3](../../orms/typeorm/20-typeorm-migrations-production.md)).
 
 ---
 
@@ -90,7 +90,7 @@ One of the most important production deployment patterns. `users.name` → split
 
 **Step 3 — Contract**: after all application instances use the new fields, `DROP name`.
 
-Allows rolling deployments without breaking old/new application versions (see [Chapter 15 §13](15-typeorm-migrations-production.md)).
+Allows rolling deployments without breaking old/new application versions (see [Chapter 20 §13](../../orms/typeorm/20-typeorm-migrations-production.md)).
 
 ---
 
@@ -104,7 +104,7 @@ During deployment, `API v1, API v1, API v2, API v2` may run simultaneously. Sche
 
 `users = 100 million`, want `email TEXT NOT NULL`. Don't blindly run `ALTER TABLE users ALTER COLUMN email SET NOT NULL;` without understanding cost and existing data.
 
-Safer pattern: add nullable column → deploy code writing it → backfill existing rows (in batches, not one massive transaction) → verify no NULLs remain → add NOT NULL (see [Chapter 15 §11-12](15-typeorm-migrations-production.md)).
+Safer pattern: add nullable column → deploy code writing it → backfill existing rows (in batches, not one massive transaction) → verify no NULLs remain → add NOT NULL (see [Chapter 20 §11-12](../../orms/typeorm/20-typeorm-migrations-production.md)).
 
 ---
 
@@ -117,7 +117,7 @@ CREATE INDEX CONCURRENTLY idx_orders_user
 ON orders(user_id);
 ```
 
-Minimizes blocking, but has its own operational tradeoffs — not universally better (see [Chapter 15 §16](15-typeorm-migrations-production.md)).
+Minimizes blocking, but has its own operational tradeoffs — not universally better (see [Chapter 20 §16](../../orms/typeorm/20-typeorm-migrations-production.md)).
 
 ---
 
@@ -129,7 +129,7 @@ One of the most common production problems. `20 API instances × pool size 20 = 
 Requests → Connection pool → No available connection → Requests wait → Timeout
 ```
 
-The API can appear slow even when the SQL itself isn't slow (see [Chapter 16 §12-15](16-typeorm-performance-architecture.md)).
+The API can appear slow even when the SQL itself isn't slow (see [Chapter 21 §12-15](../../orms/typeorm/21-typeorm-performance-architecture.md)).
 
 ---
 
@@ -149,7 +149,7 @@ await dataSource.transaction(async manager => {
 });
 ```
 
-Holds a DB connection + transaction + locks while waiting for Stripe. `100 requests → 100 long transactions → pool exhausted`. A classic production failure mode (see [Chapter 14 §6](14-typeorm-transactions-concurrency.md)).
+Holds a DB connection + transaction + locks while waiting for Stripe. `100 requests → 100 long transactions → pool exhausted`. A classic production failure mode (see [Chapter 19 §6](../../orms/typeorm/19-typeorm-transactions-concurrency.md)).
 
 ---
 
@@ -199,7 +199,7 @@ Transaction B → waiting for same row
 Transaction C → waiting
 ```
 
-A queue forms. Lock monitoring matters (see [Chapter 20](20-advanced-concurrency-locking.md)).
+A queue forms. Lock monitoring matters (see [Chapter 9](09-advanced-concurrency-locking.md)).
 
 ---
 
@@ -355,7 +355,7 @@ ON users(email)
 WHERE deleted_at IS NULL;
 ```
 
-Soft delete doesn't physically remove data — for huge datasets, retention/archive strategies may still be necessary (see [Chapter 10 §7-9](10-production-schema-design.md)).
+Soft delete doesn't physically remove data — for huge datasets, retention/archive strategies may still be necessary (see [Chapter 7 §7-9](07-production-schema-design.md)).
 
 ---
 
@@ -464,6 +464,5 @@ Test disaster recovery
 
 ---
 
-## Next — Chapter 25: Senior Backend / Tech Lead Capstone
-
-Designing a complete production system from scratch, applying everything: PostgreSQL, TypeORM, transactions, concurrency, indexes, query optimization, Redis, outbox, Saga, payments, inventory, queues, read replicas, partitioning, caching, idempotency, migrations, monitoring, disaster recovery — a Senior Backend interview-style system design where the architectural decisions are made rather than concepts merely recalled.
+<!-- nav -->
+[← 23 Scaling & Architecture](23-scaling-database-architecture.md) · [Index](index.md) · [25 Production NestJS Project →](25-production-nestjs-project.md)

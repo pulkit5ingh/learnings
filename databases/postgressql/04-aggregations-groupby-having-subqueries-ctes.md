@@ -376,7 +376,7 @@ LEFT JOIN orders o
 WHERE o.id IS NULL;
 ```
 
-Both solve the problem — when `EXISTS`, `JOIN`, or `IN` is preferable is discussed later.
+Both solve the problem — when `EXISTS`, `JOIN`, or `IN` is preferable: see [Chapter 3 §4](03-joins.md) (anti-joins) and [Chapter 5 §4](05-nulls-views-constraints.md) (the `NOT IN` + NULL trap).
 
 ---
 
@@ -620,4 +620,62 @@ Write a query for: top 5 active users by total successful order amount.
 ### Q6 — conceptual
 Explain in your own words: `WHERE` vs `GROUP BY` vs `HAVING`.
 
-Next: **Chapter 5 — Relationships & Database Design** (1:1, 1:N, N:M, foreign keys, normalization, cascading deletes, and designing PostgreSQL schemas like a Tech Lead).
+
+<details>
+<summary>Answers</summary>
+
+**Q1**
+
+```sql
+SELECT COUNT(*) FROM orders;
+```
+
+**Q2**
+
+```sql
+SELECT user_id, SUM(amount) AS total_amount
+FROM orders
+GROUP BY user_id;
+```
+
+**Q3**
+
+```sql
+SELECT user_id, SUM(amount) AS paid_total
+FROM orders
+WHERE status = 'PAID'          -- filter rows before grouping
+GROUP BY user_id
+HAVING SUM(amount) > 10000;    -- filter groups after aggregating
+```
+
+**Q4**
+
+```sql
+SELECT u.id, u.name
+FROM users u
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id);
+```
+
+**Q5**
+
+```sql
+SELECT u.id, u.name, SUM(o.amount) AS paid_total
+FROM users u
+JOIN orders o ON o.user_id = u.id
+WHERE u.is_active = true
+  AND o.status = 'PAID'
+GROUP BY u.id, u.name
+ORDER BY paid_total DESC
+LIMIT 5;
+```
+
+For ties at 5th place, use `DENSE_RANK()` ([Chapter 13](13-window-functions-upsert-interview-queries.md)).
+
+**Q6** — `WHERE` filters individual **rows** before grouping. `GROUP BY` collapses the remaining rows into one row per group. `HAVING` filters the **groups** using aggregate values (`SUM`, `COUNT`). Logical order: `FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT`.
+
+</details>
+
+---
+
+<!-- nav -->
+[← 03 JOINs](03-joins.md) · [Index](index.md) · [05 NULLs, Views & Constraints →](05-nulls-views-constraints.md)

@@ -39,7 +39,7 @@ A bad query doesn't become good because you add replicas.
 API Requests → Connection Pool [C][C][C] → PostgreSQL
 ```
 
-Instead of `Request → Create DB connection → Query → Destroy connection`, reuse connections (see [Chapter 16 §11](16-typeorm-performance-architecture.md)).
+Instead of `Request → Create DB connection → Query → Destroy connection`, reuse connections (see [Chapter 21 §11](../../orms/typeorm/21-typeorm-performance-architecture.md)).
 
 ---
 
@@ -183,7 +183,7 @@ WHERE created_at >= '2026-09-01'
 AND created_at < '2026-10-01';
 ```
 
-PostgreSQL can scan only relevant partitions — **partition pruning** (see [Chapter 17 §26-27](17-advanced-postgresql-backend.md)).
+PostgreSQL can scan only relevant partitions — **partition pruning**.
 
 ---
 
@@ -444,7 +444,7 @@ CREATE INDEX idx_orders_tenant_created
 ON orders(tenant_id, created_at DESC);
 ```
 
-Especially important for SaaS workloads (see [Chapter 10 §21-23](10-production-schema-design.md)).
+Especially important for SaaS workloads (see [Chapter 7 §21-23](07-production-schema-design.md)).
 
 ---
 
@@ -501,8 +501,5 @@ Database itself overloaded      → Measure first, then scale
 
 ---
 
-## Next — Chapter 24: Production PostgreSQL + TypeORM
-
-Migrations & zero-downtime deployments, backups & point-in-time recovery, monitoring PostgreSQL, slow query monitoring, connection pool exhaustion, locks & deadlocks in production, transactions and failure recovery, TypeORM production configuration, health checks, graceful shutdown, database deployment strategy, disaster recovery, production incident debugging.
-
-Then Chapter 25: the final Senior Backend / Tech Lead PostgreSQL + TypeORM system-design capstone.
+<!-- nav -->
+[← 22 Roles, psql & Tooling](22-roles-permissions-tooling.md) · [Index](index.md) · [24 Production PostgreSQL →](24-production-postgresql-typeorm.md)

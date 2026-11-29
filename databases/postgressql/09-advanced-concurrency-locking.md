@@ -1,4 +1,4 @@
-# Chapter 20 — PostgreSQL Advanced Concurrency & Locking
+# Chapter 9 — PostgreSQL Advanced Concurrency & Locking
 
 Extremely important for Senior Backend / Tech Lead interviews. Core problem: what happens when 100 requests try to modify the same data at the same time? Building the mental model from MongoDB → PostgreSQL.
 
@@ -22,21 +22,17 @@ Both think the product is available. Without proper concurrency control: `Orders
 
 ---
 
-## 2. PostgreSQL Uses MVCC
+## 2. Recap — PostgreSQL uses MVCC
 
-**MVCC** — Multi-Version Concurrency Control. Instead of overwriting a row, PostgreSQL maintains different row versions internally:
+MVCC (Multi-Version Concurrency Control) was covered in [Chapter 8 §26–28](08-transactions-acid-mvcc.md): an `UPDATE` writes a new row version instead of overwriting, each transaction reads from its own snapshot, and readers don't block writers. That's why a `SELECT` on a row doesn't wait for a concurrent `UPDATE` of the same row.
 
-```text
-Old version → New version
-```
-
-Allows readers and writers to work concurrently in many situations. A transaction updating `users.name` doesn't necessarily block a concurrent `SELECT` on the same row.
+This chapter is about what MVCC does **not** solve.
 
 ---
 
-## 3. MVCC Mental Model
+## 3. Writers still block writers
 
-`User { id: 1, name: "John" }`. Transaction A updates to `"Pulkit"`. Conceptually PostgreSQL keeps `Version 1: John` and `Version 2: Pulkit`. Different transactions see different versions depending on their transaction snapshot/isolation level — managed by PostgreSQL, not manually.
+MVCC lets readers and writers run side by side, but two transactions **writing** the same row still conflict. The second writer waits for the first to commit or roll back. Every lock in this chapter exists to control that writer-vs-writer contention, or to stop a read-then-write sequence from going stale.
 
 ---
 
@@ -75,7 +71,7 @@ if (result.affected === 0) {
 }
 ```
 
-The database evaluates `stock >= 1` and `stock = stock - 1` as one operation (see [Chapter 14 §10](14-typeorm-transactions-concurrency.md)).
+The database evaluates `stock >= 1` and `stock = stock - 1` as one operation (see [Chapter 19 §10](../../orms/typeorm/19-typeorm-transactions-concurrency.md)).
 
 ---
 
@@ -131,7 +127,7 @@ Deadlock — PostgreSQL detects this and aborts one transaction.
 
 Always acquire locks in a consistent order. Instead of "transfer A→B: lock A, lock B" and "transfer B→A: lock B, lock A", sort by ID (smaller first, larger second) so both transactions lock in the same order, avoiding circular wait.
 
-**Tech Lead rule**: establish a consistent lock acquisition order across the application (see [Chapter 14 §22](14-typeorm-transactions-concurrency.md)).
+**Tech Lead rule**: establish a consistent lock acquisition order across the application (see [Chapter 19 §22](../../orms/typeorm/19-typeorm-transactions-concurrency.md)).
 
 ---
 
@@ -252,7 +248,7 @@ WHERE id = 1
   AND version = 7;
 ```
 
-`affected rows = 1` → success. `affected rows = 0` → someone else changed the row (see [Chapter 14 §15-16](14-typeorm-transactions-concurrency.md)).
+`affected rows = 1` → success. `affected rows = 0` → someone else changed the row (see [Chapter 19 §15-16](../../orms/typeorm/19-typeorm-transactions-concurrency.md)).
 
 ---
 
@@ -526,10 +522,70 @@ How do I handle retries/deadlocks?
 
 More valuable than memorizing PostgreSQL commands.
 
+
 ---
 
-## Next — Chapter 21: PostgreSQL Advanced Query Optimization & Execution Plans
+## Chapter 9 challenge — try it with two psql sessions
 
-`EXPLAIN ANALYZE`, Query Planner, Seq Scan vs Index Scan, Bitmap Heap Scan, Nested Loop, Hash Join, Merge Join, composite indexes, covering indexes, partial indexes, index-only scans, statistics, cardinality estimation, CTE optimization, subquery optimization, keyset pagination, 5M/100M+ row tables.
+Open two terminals with `docker exec -it docker-postgres psql -U postgres -d mydb` (call them **S1** and **S2**).
 
-Taking PostgreSQL knowledge from "I can write SQL" to "I can diagnose why production SQL is slow."
+### Q1
+In S1: `BEGIN; SELECT * FROM seats WHERE id = 'A1' FOR UPDATE;`. In S2: `UPDATE seats SET status = 'BOOKED' WHERE id = 'A1';`. What happens in S2, and when does it continue?
+
+### Q2
+Write one statement that books seat `A1` for user `7` **only if it's still available**, safe under concurrency without explicit locks.
+
+### Q3
+Write the query a worker runs to claim up to 5 pending jobs from `jobs` without two workers ever claiming the same job.
+
+### Q4
+Create a deadlock on purpose using accounts `A` and `B`. What does PostgreSQL do? How would you prevent it in application code?
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — S2 **blocks**, waiting on S1's row lock. It continues as soon as S1 runs `COMMIT` or `ROLLBACK`. Check it from a third session with `SELECT pid, pg_blocking_pids(pid) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;`.
+
+**Q2**
+
+```sql
+UPDATE seats
+SET status = 'BOOKED', booked_by = 7
+WHERE id = 'A1' AND status = 'AVAILABLE'
+RETURNING id;
+```
+
+One row returned means booked. Zero rows means someone else got it. Under `READ COMMITTED`, a concurrent second `UPDATE` waits, then re-checks the `WHERE` against the committed row, so it updates 0 rows.
+
+**Q3**
+
+```sql
+UPDATE jobs
+SET status = 'PROCESSING'
+WHERE id IN (
+    SELECT id FROM jobs
+    WHERE status = 'PENDING'
+    ORDER BY id
+    LIMIT 5
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, type, payload;
+```
+
+**Q4**
+
+```text
+S1: BEGIN; UPDATE accounts SET balance = balance - 10 WHERE id = 'A';
+S2: BEGIN; UPDATE accounts SET balance = balance - 10 WHERE id = 'B';
+S1: UPDATE accounts SET balance = balance + 10 WHERE id = 'B';   -- waits for S2
+S2: UPDATE accounts SET balance = balance + 10 WHERE id = 'A';   -- deadlock
+```
+
+After `deadlock_timeout` (1s by default), PostgreSQL detects the cycle and aborts **one** transaction with `ERROR: deadlock detected`. The other proceeds. To prevent it, always lock rows in a consistent order (e.g. `ORDER BY id ... FOR UPDATE`), keep transactions short, and retry on `40P01`.
+
+</details>
+
+---
+
+<!-- nav -->
+[← 08 Transactions, ACID & MVCC](08-transactions-acid-mvcc.md) · [Index](index.md) · [10 Indexes →](10-indexes-query-performance.md)

@@ -1,4 +1,4 @@
-# Chapter 10 — Production PostgreSQL Schema Design
+# Chapter 7 — Production PostgreSQL Schema Design
 
 Thinking like a database designer, not just a query writer. Especially important for a Tech Lead interview, where the ask is often just "design the database" — interviewers want to see the reasoning.
 
@@ -435,7 +435,7 @@ Already much closer to a real production schema.
 
 ---
 
-## Chapter 10 challenge — payment system design
+## Chapter 7 challenge — payment system design
 
 Requirements:
 
@@ -462,20 +462,42 @@ Design:
 
 Plain English or SQL is fine — perfection isn't the goal yet.
 
+
+<details>
+<summary>Answers</summary>
+
+```sql
+CREATE TABLE payment_attempts (
+    id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    order_id                BIGINT NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+    amount                  NUMERIC(12,2) NOT NULL CHECK (amount >= 0),             -- 9
+    status                  VARCHAR(20) NOT NULL
+                            CHECK (status IN ('INITIATED','SUCCEEDED','FAILED','REFUNDED')),
+    provider                VARCHAR(30) NOT NULL,
+    provider_transaction_id VARCHAR(100),
+    idempotency_key         VARCHAR(100) NOT NULL,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),                     -- 7
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT payment_attempts_idempotency_key UNIQUE (idempotency_key),           -- 4
+    CONSTRAINT payment_attempts_provider_txn    UNIQUE (provider, provider_transaction_id)  -- 5
+);
+
+CREATE INDEX idx_payment_attempts_order_latest
+    ON payment_attempts (order_id, created_at DESC);                                -- 8
+```
+
+- **A. Tables:** `users`, `orders`, `payment_attempts`.
+- **B. Relationships:** user 1:N orders, order 1:N payment attempts.
+- **C. Constraints:** FKs, `NOT NULL`, `CHECK (amount >= 0)`, `CHECK` on status, the two `UNIQUE`s.
+- **D. Indexes:** `(order_id, created_at DESC)` serves "latest attempts for an order" with an index scan and no sort. The `UNIQUE` constraints create their own indexes. Also index `orders(user_id)`.
+- **E. User deleted:** payments are financial records and must survive. **Soft-delete** the user (`deleted_at`) or anonymise personal data, and use `ON DELETE RESTRICT` (never `CASCADE`) from orders/payments, so a hard delete fails loudly.
+- **F. Unique:** `idempotency_key`, and `provider_transaction_id` (scoped per provider; multiple NULLs are allowed before the provider responds).
+
+Enforcing "never processed twice" is the job of the `UNIQUE` constraint together with `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING`, not a "check then insert" in code, which races. Keep `updated_at` correct with a trigger ([Chapter 15 §7](15-views-functions-triggers.md)).
+
+</details>
+
 ---
 
-## Then we start TypeORM
-
-## Chapter 11 — TypeORM Fundamentals
-
-A real NestJS-style project: Entity → Column → Primary Key → Repository → Relations → Migration → QueryBuilder → Transaction → Locking → Performance.
-
-Taught from a MongoDB/Mongoose perspective:
-
-```text
-Mongoose Model     ↕  TypeORM Entity
-Mongoose Query     ↕  TypeORM Repository
-Aggregation        ↕  QueryBuilder
-populate()         ↕  relations / JOIN
-Mongo transaction  ↕  TypeORM transaction
-```
+<!-- nav -->
+[← 06 Relationships & Database Design](06-relationships-database-design.md) · [Index](index.md) · [08 Transactions, ACID & MVCC →](08-transactions-acid-mvcc.md)

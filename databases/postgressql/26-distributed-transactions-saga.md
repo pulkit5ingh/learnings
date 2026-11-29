@@ -1,4 +1,4 @@
-# Chapter 19 — Distributed Transactions & Saga Pattern
+# Chapter 26 — Distributed Transactions & Saga Pattern
 
 One of the most important topics for a Senior Backend Engineer / Tech Lead — real systems rarely consist of PostgreSQL alone.
 
@@ -77,7 +77,7 @@ Not "the order either exists or doesn't" — think states and valid transitions.
 
 **Inventory reservation**: `AVAILABLE → RESERVED → CONFIRMED`, or `RESERVED → RELEASED`.
 
-A good backend system doesn't blindly update status fields — e.g. `SUCCESS → PENDING` should probably be invalid (see [Chapter 18 §26-27](18-production-nestjs-project.md)).
+A good backend system doesn't blindly update status fields — e.g. `SUCCESS → PENDING` should probably be invalid (see [Chapter 25 §26-27](25-production-nestjs-project.md)).
 
 ---
 
@@ -493,7 +493,7 @@ A very strong Senior Backend answer.
 
 ---
 
-## Chapter 19 interview questions
+## Chapter 26 interview questions
 
 ### Q1
 Why can't a PostgreSQL transaction safely include a Stripe API call?
@@ -514,8 +514,35 @@ Why is at-least-once + idempotent consumer commonly preferred over trying to ach
 
 Design: `Order → Inventory → Payment → Shipping → Notification` where any service can fail and messages can be duplicated or delayed. Be able to explain: state machines, Saga, outbox, idempotency, retries, DLQ, compensation, webhook handling.
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — The transaction would hold a DB connection and row locks for the whole network call (seconds, or a timeout), which exhausts the pool under load. Worse, a DB `ROLLBACK` **can't undo** a charge that Stripe already made, so the transaction gives a false sense of atomicity across two systems.
+
+**Q2** — The customer was charged but your system may have no record, or the order is stuck as `PENDING`, and the client might retry and be charged twice. Mitigate it: create the payment record **before** calling Stripe, send an **idempotency key** so retries return the original charge instead of charging again, treat the Stripe **webhook** as the source of truth to finalise the state, and run a **reconciliation** job that queries the provider for stuck `PENDING` payments.
+
+**Q3** — Networks retry: clients, load balancers, queues and webhooks can all deliver the same request more than once. An idempotency key identifies the *logical* operation, so the second attempt returns the first result instead of repeating the side effect. Enforce it with a `UNIQUE` constraint, not a check in code.
+
+**Q4** — A rollback undoes uncommitted changes **inside one database transaction**: nothing was ever visible. Compensation is a **new forward action** that semantically reverses an already-committed step in another service (refund the payment, release the inventory). It can fail and must itself be retried and idempotent.
+
+**Q5** — True exactly-once *delivery* across a network is effectively impossible, because a sender can't tell "lost message" from "lost acknowledgement". At-least-once delivery (retry until acknowledged) plus a consumer that records processed message IDs (`UNIQUE`) and makes state changes conditional gives exactly-once *effects*, which is what the business actually needs.
+
+**Q6** — Outline:
+
+- **State machine:** the order moves `CREATED → INVENTORY_RESERVED → PAID → SHIPPED → COMPLETED`, with `CANCELLED`/`REFUNDED` branches. Every transition is a conditional `UPDATE ... WHERE status = $expected`, so duplicates and out-of-order events are harmless.
+- **Orchestrated saga:** an order service drives each step and knows each compensation: release inventory, refund payment, cancel shipment.
+- **Outbox:** each service writes its state change **and** its outgoing event in one local transaction. A relay publishes from the outbox table, so nothing is lost if the broker is down.
+- **Idempotent consumers:** a `processed_events(event_id UNIQUE)` table, checked in the same transaction as the handler's writes.
+- **Retries:** exponential backoff with jitter for transient errors, and limited attempts.
+- **DLQ:** messages that keep failing go to a dead-letter queue with alerting and a replay tool, instead of blocking the queue.
+- **Webhooks:** verify signatures, deduplicate by provider event ID, return `2xx` fast and process asynchronously.
+- **Timeouts:** a job cancels orders stuck in a state too long and triggers compensation.
+- **Observability:** a correlation ID across all services, and dashboards of orders per state.
+
+</details>
+
 ---
 
-## Next: Chapter 20 — PostgreSQL Advanced Concurrency & Locking
-
-MVCC, row locks, `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `SKIP LOCKED`, deadlocks, advisory locks, optimistic locking, serializable transactions, race conditions, high-concurrency inventory, job queues using PostgreSQL.
+<!-- nav -->
+[← 25 Production NestJS Project](25-production-nestjs-project.md) · [Index](index.md) · [27 Senior Backend Capstone →](27-senior-backend-capstone.md)

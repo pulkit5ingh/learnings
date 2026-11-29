@@ -1,6 +1,6 @@
-# Chapter 12 — TypeORM Relationships
+# Chapter 17 — TypeORM Relationships
 
-Connecting TypeORM to the PostgreSQL relationship concepts already covered ([Chapter 5](05-relationships-database-design.md)).
+Connecting TypeORM to the PostgreSQL relationship concepts already covered ([Chapter 6](../../databases/postgressql/06-relationships-database-design.md)).
 
 > MongoDB `populate()` → PostgreSQL FK + TypeORM relations + JOIN
 
@@ -308,7 +308,7 @@ User → 1 → Enrollment → many → Course
 
 Usually much more flexible.
 
-**Tech Lead rule**: if the relationship itself has attributes, make the relationship a real entity. (See [Chapter 5 §11](05-relationships-database-design.md).)
+**Tech Lead rule**: if the relationship itself has attributes, make the relationship a real entity. (See [Chapter 6 §11](../../databases/postgressql/06-relationships-database-design.md).)
 
 ---
 
@@ -483,7 +483,7 @@ PostgreSQL:  Foreign Key → JOIN → Rows
 
 ---
 
-## Chapter 12 checkpoint
+## Chapter 17 checkpoint
 
 ### Q1
 Where does the FK go: `User 1 ────────< Order`?
@@ -500,8 +500,23 @@ What is N+1 and how would you detect/fix it?
 ### Q5
 `User ↔ Course` needs `progress`, `enrolledAt`, `status`. Would you use `@ManyToMany` or create an `Enrollment` entity?
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — On the "many" side: `orders.user_id`. Each order belongs to one user, while a user can't hold a list of order IDs in a single column.
+
+**Q2** — The owning side is the side whose table has the FK column. In 1:N that's always the "many" table, which carries `@ManyToOne` (plus `@JoinColumn`). `@OneToMany` is just the inverse view and stores nothing.
+
+**Q3** — `leftJoin()` joins the table so you can **filter or sort** on it, but doesn't load its columns into the entity. `leftJoinAndSelect()` also **selects** the columns and hydrates the relation (e.g. `user.orders`). Use `leftJoin` + `where` when you only need it as a filter, which keeps results smaller.
+
+**Q4** — N+1 is 1 query for the list plus 1 query per row for its relation: 100 users means 101 queries. Detect it with query logging (`logging: ['query']`), APM traces, or `pg_stat_statements` showing a huge `calls` count for one query. Fix it with `relations` / `leftJoinAndSelect` (one JOIN), a second batched query (`WHERE user_id IN (...)`), or DataLoader in GraphQL.
+
+**Q5** — An `Enrollment` entity (an explicit junction table with `user_id`, `course_id`, `progress`, `enrolled_at`, `status`, and a `UNIQUE (user_id, course_id)`). `@ManyToMany` creates a junction table that can only hold the two FKs, so as soon as the relationship has its own attributes, it's an entity.
+
+</details>
+
 ---
 
-## Next → Chapter 13: TypeORM QueryBuilder
-
-Complex WHERE → JOIN → GROUP BY → HAVING → subqueries → aggregates → pagination → raw SQL → dynamic filters → SQL injection prevention → performance.
+<!-- nav -->
+[← 16 TypeORM Fundamentals](16-typeorm-fundamentals.md) · [Index](../../databases/postgressql/index.md) · [18 TypeORM QueryBuilder →](18-typeorm-querybuilder.md)

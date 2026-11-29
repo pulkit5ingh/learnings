@@ -1,4 +1,4 @@
-# Chapter 15 — TypeORM Migrations & Production Database Changes
+# Chapter 20 — TypeORM Migrations & Production Database Changes
 
 A very important production topic. Creating tables is easy — the real challenge is safely changing a database that already contains millions of production records while users are actively using the application.
 
@@ -373,7 +373,7 @@ Backward compatible schema → Rolling deployment → Data migration → Constra
 
 ---
 
-## Chapter 15 mental model
+## Chapter 20 mental model
 
 ```text
 Entity change
@@ -424,8 +424,25 @@ SET new_column = old_column;
 ### Q6 — Tech Lead
 You deploy `v2` of your API, but during rolling deployment `3 servers → v1, 2 servers → v2`. Your migration immediately drops a column used by v1. What can go wrong, and how would you redesign the deployment?
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — It applies schema changes automatically on startup from entity diffs. That means no review, no versioning and no rollback plan. A renamed property can be treated as drop + add, **losing data**, and long locking `ALTER`s can run on a live table without warning. Production schema changes must be explicit, reviewed migrations.
+
+**Q2** — Expand → migrate → contract: (1) add `full_name` (nullable); (2) deploy code that writes **both** columns and reads `full_name` with a fallback to `name`; (3) backfill `full_name` in batches; (4) deploy code that reads and writes only `full_name`; (5) in a later release, drop `name`. A direct `RENAME COLUMN` is instant in PostgreSQL, but it breaks every running instance still using the old name during a rolling deploy.
+
+**Q3** — (1) `ADD COLUMN email_verified BOOLEAN DEFAULT false` (in PostgreSQL 11+ a constant default is a metadata-only change, so this is instant). (2) Deploy code that sets it. (3) Backfill real values in batches of e.g. 10k rows, with pauses. (4) Add `CHECK (email_verified IS NOT NULL) NOT VALID`, then `VALIDATE CONSTRAINT`. (5) `SET NOT NULL` (PostgreSQL 12+ uses the validated check to skip the full scan). Run with a `lock_timeout` so a blocked `ALTER` doesn't queue everyone behind it.
+
+**Q4** — A schema migration changes structure (tables, columns, indexes, constraints). A data migration changes the rows themselves (backfills, transformations, splitting columns). Keep them separate: schema migrations should be fast and lock-light, while data migrations are batched, resumable and often run as background jobs.
+
+**Q5** — One statement over 50M rows is one huge transaction. It creates 50M new row versions (doubling the table, bloat), generates massive WAL (replica lag), holds row locks on everything until it commits (blocking other writers), can run for hours, and rolls everything back if it fails at 99%. Batch it instead: `UPDATE ... WHERE id BETWEEN $a AND $b`, commit per batch, and let autovacuum keep up.
+
+**Q6** — The v1 servers still `SELECT` and `INSERT` the dropped column, so they start throwing errors for every request they serve until the rollout finishes, or permanently if you roll back to v1. Redesign: migrations must be **backward compatible** with the previous release. Release N stops using the column (code only). Release N+1, once no v1 is running, drops it. The same expand → contract pattern applies.
+
+</details>
+
 ---
 
-## Next → Chapter 16 — TypeORM Performance & Production Architecture
-
-N+1 → relation loading → indexes → QueryBuilder → pagination → connection pooling → caching → transactions → raw SQL → logging → slow-query debugging → repository/service architecture → when TypeORM becomes a bottleneck.
+<!-- nav -->
+[← 19 TypeORM Transactions](19-typeorm-transactions-concurrency.md) · [Index](../../databases/postgressql/index.md) · [21 TypeORM Performance →](21-typeorm-performance-architecture.md)

@@ -1,4 +1,4 @@
-# Chapter 21 — PostgreSQL Query Optimization & Execution Plans
+# Chapter 12 — Advanced Query Optimization & Execution Plans
 
 Moving from "I can write SQL" to "I can look at a slow production query and explain exactly why it's slow." A major Senior Backend / Tech Lead skill.
 
@@ -32,235 +32,32 @@ Is the query returning too much data?
 
 ---
 
-## 2. EXPLAIN
+## 2. Recap — plan reading basics
 
-```sql
-EXPLAIN
-SELECT * FROM orders WHERE user_id = '123';
-```
+The basics of reading a plan were covered in [Chapter 10](10-indexes-query-performance.md) (indexes) and [Chapter 11](11-explain-analyze-query-optimization.md) (`EXPLAIN ANALYZE`). This chapter builds on them. A quick refresher:
 
-```text
-Index Scan using idx_orders_user_id on orders
-  Index Cond: (user_id = '123')
-```
+| Concept | What to remember |
+|---|---|
+| `EXPLAIN` vs `EXPLAIN ANALYZE` | `EXPLAIN` shows the plan without running it. `EXPLAIN ANALYZE` runs the query and reports real timings and row counts |
+| `cost=0.43..120.12` | Planner cost units, **not** milliseconds. Real timing is `actual time=...` |
+| Estimated vs actual rows | `rows=100` vs `actual rows=100000` means stale or missing statistics → run `ANALYZE table;` |
+| Seq Scan | Not automatically bad. When a filter matches most of the table, reading it straight through is cheaper than 800k index lookups |
+| Index Scan | Few matching rows, fetched via the index |
+| Bitmap Index Scan → Bitmap Heap Scan | Many matching rows. Collect locations, then read table pages in order |
+| Index-Only Scan | Every needed column is in the index, so table rows aren't fetched (needs an up-to-date visibility map, see [Chapter 10 §27](10-indexes-query-performance.md)) |
+| Covering index | `CREATE INDEX ... ON orders(user_id) INCLUDE (created_at, status)`: extra payload columns enable index-only scans |
+| Composite index order | `(user_id, created_at DESC)` serves `WHERE user_id = ? ORDER BY created_at DESC`. `(created_at, user_id)` does not |
+| Leftmost prefix | `(user_id, created_at, status)` helps `WHERE user_id = ?` but not `WHERE status = ?` alone |
+| FK columns | PostgreSQL indexes primary keys automatically, **not** foreign-key columns. Forgetting `orders(user_id)` is a classic production mistake |
+| Nested Loop | Great when the outer side is small and the inner side has an index. Terrible for millions × millions without one |
+| Hash Join | Builds a hash table from one side, probes with the other. Good for large equality joins |
+| Merge Join | Both inputs sorted on the join key, then merged |
 
-Shows the planned execution strategy — doesn't actually execute the query.
-
----
-
-## 3. EXPLAIN ANALYZE
-
-```sql
-EXPLAIN ANALYZE
-SELECT * FROM orders WHERE user_id = '123';
-```
-
-Actually executes and gives real statistics:
-
-```text
-Index Scan using idx_orders_user_id on orders
-  (cost=0.43..120.12 rows=25 width=80)
-  (actual time=0.032..0.155 rows=27 loops=1)
-```
-
-Important fields: `cost`, `rows`, `actual time`, `loops`.
+The planner picks among these based on **estimated** cost. Most bad plans come from bad estimates, which is why the rest of this chapter focuses on what the planner knows and how to help it.
 
 ---
 
-## 4. Cost ≠ Milliseconds
-
-A common interview trap. `cost=0.43..120.12` are planner cost units, not `0.43ms`/`120.12ms`. Actual timing comes from `actual time=...`.
-
----
-
-## 5. Estimated Rows vs Actual Rows
-
-`rows=100` but `actual rows=100000` — a huge mismatch. PostgreSQL planned for 100 rows but got 100,000, which can cause it to choose a poor execution strategy. One of the most important things to check in `EXPLAIN ANALYZE`.
-
----
-
-## 6. Why Estimates Matter
-
-PostgreSQL estimates 10 rows and chooses a Nested Loop, but actual data is 10 million rows — now that Nested Loop may be terrible. The planner decided using incorrect statistics.
-
----
-
-## 7. ANALYZE
-
-```sql
-ANALYZE orders;
-```
-
-or `ANALYZE;` for the whole database. Autovacuum/auto-analyze normally handles this automatically, but understanding it matters when diagnosing planner problems.
-
----
-
-## 8. Sequential Scan
-
-```text
-Seq Scan on orders
-```
-
-Scans the table sequentially: row 1, row 2, ... row 100,000,000. Sounds bad, but **Sequential Scan is not automatically bad**.
-
----
-
-## 9. When Sequential Scan Is Actually Better
-
-`orders = 1,000,000 rows`, `WHERE status = 'ACTIVE'` matching 800,000 rows. Using an index means: index → 800,000 row locations → table fetches. A sequential scan just reads 1,000,000 rows straight through — can be cheaper.
-
-Don't say "Seq Scan means missing index." Instead: "I need to understand why the planner chose a sequential scan."
-
----
-
-## 10. Index Scan
-
-```text
-Index Scan using idx_orders_user_id
-```
-
-```sql
-SELECT * FROM orders WHERE user_id = '123';
-```
-
-with `CREATE INDEX idx_orders_user_id ON orders(user_id);`
-
----
-
-## 11. Bitmap Index Scan
-
-```text
-Bitmap Index Scan → Bitmap Heap Scan
-```
-
-Useful when PostgreSQL expects multiple matching rows:
-
-```text
-Index → Find many matching row locations → Build bitmap → Fetch table pages efficiently
-```
-
-Sits conceptually between Index Scan and Seq Scan.
-
----
-
-## 12. Index-Only Scan
-
-```sql
-CREATE INDEX idx_orders_user_created
-ON orders(user_id, created_at);
-```
-
-```sql
-SELECT user_id, created_at
-FROM orders
-WHERE user_id = '123'
-ORDER BY created_at DESC;
-```
-
-If the index contains everything needed, PostgreSQL may avoid fetching table rows entirely — significantly faster.
-
----
-
-## 13. Covering Indexes
-
-```sql
-CREATE INDEX idx_orders_user
-ON orders(user_id)
-INCLUDE (created_at, status);
-```
-
-`INCLUDE` stores additional columns in the index without making them part of the search key — helps enable index-only scans. `user_id` is the search key; `created_at`, `status` are included payload columns.
-
----
-
-## 14. Composite Indexes
-
-```sql
-SELECT *
-FROM orders
-WHERE user_id = '123'
-ORDER BY created_at DESC
-LIMIT 20;
-```
-
-```sql
-CREATE INDEX idx_orders_user_created
-ON orders(user_id, created_at DESC);
-```
-
-Matches the access pattern: `user_id → created_at DESC → LIMIT 20`. PostgreSQL can efficiently find the user's newest orders.
-
----
-
-## 15. Index Column Order Matters
-
-`(user_id, created_at)` ≠ `(created_at, user_id)`. For `WHERE user_id = ? ORDER BY created_at DESC`, the natural index is `(user_id, created_at DESC)`:
-
-```text
-First narrow by user → Then order within that user
-```
-
----
-
-## 16. Leftmost Prefix
-
-Index `(user_id, created_at, status)` is naturally useful for `WHERE user_id = ?` or `WHERE user_id = ? AND created_at > ?`, but not automatically ideal for `WHERE status = ?` alone, since `status` is the third column (see [Chapter 7 §14](07-indexes-query-performance.md)).
-
----
-
-## 17. JOIN Performance
-
-```sql
-SELECT u.name, o.total
-FROM users u
-JOIN orders o ON o.user_id = u.id
-WHERE u.id = '123';
-```
-
-Potentially good indexes: `users(id)`, `orders(user_id)`. Primary keys already have indexes, but FK columns don't automatically get every useful index. A common production mistake is forgetting indexes on frequently joined/filtering FK columns.
-
----
-
-## 18. Nested Loop Join
-
-```text
-Nested Loop
-```
-
-```text
-for each row from A: find matching rows in B
-```
-
-`A = 10 rows` with an efficient index on B → excellent. `A = 1 million`, `B = 100 million`, no efficient lookup → very expensive. Nested Loop is not inherently bad.
-
----
-
-## 19. Hash Join
-
-```text
-Table A → Build hash table
-Table B → Probe hash table
-```
-
-Good for many equality joins, e.g.:
-
-```sql
-SELECT * FROM users u JOIN orders o ON o.user_id = u.id;
-```
-
----
-
-## 20. Merge Join
-
-```text
-Sorted A + Sorted B → Merge
-```
-
-Useful when inputs are already sorted or can be efficiently sorted. PostgreSQL chooses among Nested Loop, Hash Join, Merge Join based on estimated cost.
-
----
-
-## 21. A Very Important Example
+## 3. A Very Important Example
 
 `orders = 100 million rows`:
 
@@ -278,7 +75,7 @@ Better: `CREATE INDEX idx_orders_user_created ON orders(user_id, created_at DESC
 
 ---
 
-## 22. OFFSET Pagination Problem
+## 4. OFFSET Pagination Problem
 
 ```sql
 SELECT *
@@ -291,7 +88,7 @@ The database may still need to walk past a huge number of rows. Performance degr
 
 ---
 
-## 23. Keyset Pagination
+## 5. Keyset Pagination
 
 ```sql
 SELECT *
@@ -305,7 +102,7 @@ with `CREATE INDEX idx_orders_created ON orders(created_at DESC);` — "give me 
 
 ---
 
-## 24. Tie-Breaker in Keyset Pagination
+## 6. Tie-Breaker in Keyset Pagination
 
 Don't rely only on `created_at` — multiple rows can share a timestamp.
 
@@ -326,7 +123,7 @@ Deterministic pagination.
 
 ---
 
-## 25. Partial Index
+## 7. Partial Index
 
 `payments = 100 million`, only `2 million = SUCCESS`, and most queries filter `WHERE status = 'SUCCESS' AND user_id = ?`:
 
@@ -340,7 +137,7 @@ The index only contains relevant rows — dramatically smaller.
 
 ---
 
-## 26. Partial Index + Query Matching
+## 8. Partial Index + Query Matching
 
 The query must logically match the partial-index predicate:
 
@@ -357,11 +154,11 @@ WHERE email = 'x@example.com'
 AND deleted_at IS NULL;
 ```
 
-can use the index. Particularly useful for soft-delete systems (see [Chapter 10 §9](10-production-schema-design.md)).
+can use the index. Particularly useful for soft-delete systems (see [Chapter 7 §9](07-production-schema-design.md)).
 
 ---
 
-## 27. LIKE Queries
+## 9. LIKE Queries
 
 `WHERE name LIKE 'Pulkit%'` — a normal B-tree index can potentially help with prefix searches (depending on collation/operator class). `WHERE name LIKE '%kit%'` starts with a wildcard — a normal B-tree generally can't efficiently use that.
 
@@ -379,13 +176,13 @@ Now `WHERE name ILIKE '%kit%'` can be accelerated.
 
 ---
 
-## 28. Statistics and Cardinality
+## 10. Statistics and Cardinality
 
 `status: ACTIVE 99%, FAILED 1%` — low selectivity. `user_id` with millions of distinct users has much higher selectivity. The planner uses statistics to estimate how many rows a condition returns — **cardinality estimation**. Bad estimates produce bad plans.
 
 ---
 
-## 29. Extended Statistics
+## 11. Extended Statistics
 
 Correlated columns like `country` and `city` (e.g. `country = India` implies certain cities) — PostgreSQL can use extended statistics to better estimate correlated columns:
 
@@ -403,7 +200,7 @@ Useful when planner estimates are consistently wrong due to column correlations.
 
 ---
 
-## 30. CTE Optimization
+## 12. CTE Optimization
 
 ```sql
 WITH active_users AS (
@@ -423,7 +220,7 @@ Don't assume "CTE always creates a temporary table" — outdated for modern Post
 
 ---
 
-## 31. Query Optimization Workflow
+## 13. Query Optimization Workflow
 
 1. Get the actual query.
 2. Run `EXPLAIN (ANALYZE, BUFFERS) ...`
@@ -438,7 +235,7 @@ Don't assume "CTE always creates a temporary table" — outdated for modern Post
 
 ---
 
-## 32. BUFFERS
+## 14. BUFFERS
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -455,13 +252,13 @@ Buffers:
 
 ---
 
-## 33. Don't Optimize Blindly
+## 15. Don't Optimize Blindly
 
 Query takes 200ms; a complicated index brings it to 190ms but adds 20GB and slows writes — maybe not worth it. Optimization trades off read performance, write performance, storage, memory, and complexity. A very important Tech Lead mindset.
 
 ---
 
-## 34. TypeORM QueryBuilder + Optimization
+## 16. TypeORM QueryBuilder + Optimization
 
 ```ts
 const orders = await repository
@@ -482,7 +279,7 @@ Then optimize the actual bottleneck.
 
 ---
 
-## 35. Raw SQL Is Sometimes Better
+## 17. Raw SQL Is Sometimes Better
 
 For `DISTINCT ON`, `FOR UPDATE SKIP LOCKED`, complex window functions, special indexes — don't force everything through repository methods:
 
@@ -494,7 +291,7 @@ const result = await dataSource.query(`SELECT ...`);
 
 ---
 
-## 36. The 100-Million-Row Question
+## 18. The 100-Million-Row Question
 
 > "You have a 100-million-row orders table. This query is slow: `WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`. What do you do?"
 
@@ -511,7 +308,7 @@ const result = await dataSource.query(`SELECT ...`);
 
 ---
 
-## 37. The Senior-Level Mental Model
+## 19. The Senior-Level Mental Model
 
 ```text
 Query
@@ -567,6 +364,20 @@ Current index: `CREATE INDEX idx_orders_user ON orders(user_id);`
 5. What would you check in `EXPLAIN ANALYZE`?
 6. Would you use OFFSET or keyset pagination for page 100,000?
 
+
+<details>
+<summary>Answers</summary>
+
+1. `CREATE INDEX CONCURRENTLY idx_orders_user_paid_created ON orders (user_id, created_at DESC) WHERE status = 'PAID';` if the query always filters `PAID`. Otherwise use `(user_id, status, created_at DESC)`. Use `CONCURRENTLY` on a 200M-row table so writes aren't blocked during the build.
+2. Yes, either as the second key column (equality filter before the sort column) or as the partial-index `WHERE`. Leaving it out means reading the user's non-PAID rows and discarding them.
+3. Last, after the equality columns, in `DESC` order to match `ORDER BY created_at DESC`. Then the index returns rows already sorted and `LIMIT 20` stops early.
+4. Yes: `INCLUDE (id, total)` lets the query be answered by an **Index Only Scan**, with no heap fetches, as long as the table is well vacuumed (`Heap Fetches` near 0). The trade-off is a bigger index.
+5. Look for an `Index Scan` / `Index Only Scan` with no separate `Sort` node, estimated vs actual rows, `Heap Fetches`, `Buffers: shared hit/read`, and total `actual time`. Test with your heaviest user too.
+6. Keyset. `OFFSET 2,000,000` still reads and throws away 2M rows. Keyset uses `WHERE (created_at, id) < ($last_created_at, $last_id) ORDER BY created_at DESC, id DESC LIMIT 20`, which costs the same on page 1 and page 100,000. Add `id` to the index as a tie-breaker.
+
+</details>
+
 ---
 
-## Next → Chapter 22 — Advanced PostgreSQL Features: JSONB, Full-Text Search, Arrays & Extensions
+<!-- nav -->
+[← 11 EXPLAIN ANALYZE](11-explain-analyze-query-optimization.md) · [Index](index.md) · [13 Window Functions & UPSERT →](13-window-functions-upsert-interview-queries.md)

@@ -1,4 +1,4 @@
-# Chapter 22 — Advanced PostgreSQL Features
+# Chapter 14 — JSONB, Arrays, Full-Text Search & Extensions
 
 Features that make PostgreSQL much more than a traditional relational database: JSONB, Arrays, Full-Text Search, PostgreSQL Extensions. The important Senior Backend skill is knowing when to use each instead of blindly putting everything into JSONB.
 
@@ -101,7 +101,7 @@ JSONB → GIN index → Fast containment queries
 
 Don't do `orders(id, data JSONB)` with everything (`userId`, `status`, `total`, `createdAt`, `items`) inside. Loses foreign keys, constraints, typed columns, efficient relational joins, clear schema.
 
-Use `orders`, `users`, `order_items`, `products`, `payments` as proper tables, and JSONB only where flexibility is genuinely needed (see [Chapter 17 §15](17-advanced-postgresql-backend.md)).
+Use `orders`, `users`, `order_items`, `products`, `payments` as proper tables, and JSONB only where flexibility is genuinely needed (see [Chapter 7 §16](07-production-schema-design.md)).
 
 ---
 
@@ -420,7 +420,7 @@ ORDER BY embedding <=> $1
 LIMIT 10;
 ```
 
-Security filters must be part of the data-access design, not an afterthought (see [Chapter 10 §21-23](10-production-schema-design.md)).
+Security filters must be part of the data-access design, not an afterthought (see [Chapter 7 §21-23](07-production-schema-design.md)).
 
 ---
 
@@ -532,7 +532,7 @@ A powerful backend platform.
 
 ---
 
-## Chapter 22 cheat sheet
+## Chapter 14 cheat sheet
 
 ```text
 JSONB          → flexible structured data
@@ -546,8 +546,80 @@ HNSW           → approximate vector search
 TypeORM        → abstraction, not replacement for SQL knowledge
 ```
 
+
 ---
 
-## Next: Chapter 23 — Database Scaling & Architecture
+## Chapter 14 challenge
 
-Scaling from 1 server to 10 to 100, to millions/billions of rows: connection pooling → read replicas → replication lag → partitioning → sharding → PgBouncer → horizontal scaling → multi-tenancy → database bottlenecks → high-availability architecture.
+Run against the sample database (`products.attributes JSONB`, `products.tags TEXT[]`, `events.payload JSONB`).
+
+### Q1
+Find all products whose brand is `Acme` and color is `red`. Write an index that makes this fast.
+
+### Q2
+Find products tagged `sale`.
+
+### Q3
+Count `events` per `device` (stored in `payload`) for the last 30 days.
+
+### Q4
+Add a fuzzy search so a query for `Prodct 12` still finds `Product 12`.
+
+### Q5 — Tech Lead
+A product manager wants to store "any extra product fields" in JSONB. Which fields would you push back on, and why?
+
+<details>
+<summary>Answers</summary>
+
+**Q1**
+
+```sql
+SELECT id, name FROM products
+WHERE attributes @> '{"brand": "Acme", "color": "red"}';
+
+CREATE INDEX idx_products_attributes ON products USING gin (attributes jsonb_path_ops);
+```
+
+`jsonb_path_ops` makes a smaller, faster index for `@>` containment queries. Use the default `jsonb_ops` if you also need key-existence operators (`?`, `?|`).
+
+**Q2**
+
+```sql
+SELECT id, name FROM products WHERE tags @> ARRAY['sale'];
+-- or: WHERE 'sale' = ANY(tags)   (simple, but can't use a GIN index)
+CREATE INDEX idx_products_tags ON products USING gin (tags);
+```
+
+**Q3**
+
+```sql
+SELECT payload->>'device' AS device, COUNT(*)
+FROM events
+WHERE created_at >= now() - interval '30 days'
+GROUP BY 1
+ORDER BY 2 DESC;
+```
+
+`->>` returns text and `->` returns JSONB. For frequent filtering on one key, an expression index such as `ON events ((payload->>'device'))` beats a GIN index.
+
+**Q4**
+
+```sql
+-- pg_trgm is enabled in the sample database
+CREATE INDEX idx_products_name_trgm ON products USING gin (name gin_trgm_ops);
+
+SELECT name, similarity(name, 'Prodct 12') AS score
+FROM products
+WHERE name % 'Prodct 12'
+ORDER BY score DESC
+LIMIT 5;
+```
+
+**Q5** — Push back on anything that is **queried, filtered or sorted often** (price, category, stock), **needs constraints** (`NOT NULL`, `CHECK`, `UNIQUE`), **references other rows** (needs an FK), or is **updated frequently** (every update rewrites the whole JSONB value). Those belong in real columns. JSONB fits genuinely variable, display-mostly attributes, e.g. category-specific specs.
+
+</details>
+
+---
+
+<!-- nav -->
+[← 13 Window Functions & UPSERT](13-window-functions-upsert-interview-queries.md) · [Index](index.md) · [15 Views, Functions & Triggers →](15-views-functions-triggers.md)

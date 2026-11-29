@@ -1,66 +1,66 @@
-# PostgreSQL for MongoDB Developers (Tech Lead Track)
+# Chapter 1 — Introduction & the MongoDB → PostgreSQL Mental Model
 
-Learning PostgreSQL + TypeORM by mapping everything back to MongoDB knowledge, aimed at Tech Lead-level interview depth: database design, transactions, indexes, locking, query optimization, concurrency, migrations, TypeORM architecture, and production patterns.
+Learning PostgreSQL by mapping everything back to MongoDB knowledge, aimed at Senior Backend / Tech Lead interview depth: database design, transactions, indexes, locking, query optimization, concurrency, migrations, TypeORM and production patterns.
 
-## Roadmap
-
-### Part 1 — PostgreSQL fundamentals
-
-1. MongoDB → PostgreSQL mental model
-2. Tables, rows, columns, data types
-3. CRUD + SQL fundamentals
-4. Filtering, sorting, pagination
-5. Joins — the biggest conceptual jump from MongoDB
-6. Aggregations, `GROUP BY`, `HAVING`
-7. Subqueries and CTEs
-8. Constraints and relationships
-9. Transactions & ACID
-10. Indexes and query performance
-11. `EXPLAIN` / `EXPLAIN ANALYZE`
-12. PostgreSQL advanced features
-
-### Part 2 — PostgreSQL system design
-
-13. Database normalization
-14. Schema design
-15. One-to-one / one-to-many / many-to-many
-16. Concurrency & isolation levels
-17. Locks & deadlocks
-18. Optimistic vs pessimistic locking
-19. Pagination at scale
-20. Partitioning
-21. Replication
-22. Connection pooling
-23. Production database architecture
-
-### Part 3 — PostgreSQL + TypeORM
-
-24. TypeORM mental model
-25. Entities
-26. Relations
-27. Repositories
-28. QueryBuilder
-29. Transactions
-30. Migrations
-31. Custom repositories/services
-32. N+1 problems
-33. TypeORM performance
-34. TypeORM production architecture
-35. NestJS + TypeORM
-
-### Part 4 — Tech Lead interview
-
-- SQL coding questions
-- MongoDB → PostgreSQL migration questions
-- TypeORM coding questions
-- System-design questions
-- Database architecture questions
-- Production incident scenarios
-- Mock Tech Lead interviews
+> Full chapter list: [index.md](index.md). Hands-on setup with a sample database: [docker-setup.md](docker-setup.md).
 
 ---
 
-## Chapter 1 — MongoDB → PostgreSQL Mental Model
+## Part A — Why relational databases?
+
+### What is a relational database?
+
+A relational database stores data in **tables** (relations) made of **rows** and **columns**. Tables are linked by **keys**: a primary key identifies a row, and a foreign key in another table points to it. SQL is the language for defining, querying and changing that data.
+
+### What an RDBMS gives you
+
+| Benefit | What it means in practice |
+|---|---|
+| Enforced structure | Every row in `orders` has the same columns with the same types, so you can't save `"amount": "abc"` by accident |
+| Data integrity | `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL` and `CHECK` constraints are enforced by the database, not by hoping every service validates correctly |
+| Relationships | JOINs combine related tables in one query |
+| ACID transactions | Several changes succeed or fail together: debit one account, credit another |
+| Powerful querying | Aggregations, subqueries, window functions and CTEs, all in declarative SQL |
+| Concurrency | Many users read and write at the same time with well-defined isolation guarantees |
+| Mature tooling | Backups, replication, point-in-time recovery, monitoring, decades of operational knowledge |
+
+### Limitations
+
+| Limitation | Notes |
+|---|---|
+| Schema changes need planning | Adding a `NOT NULL` column to a 100M-row table needs a migration strategy (see [Chapter 20](../../orms/typeorm/20-typeorm-migrations-production.md)) |
+| Writes scale vertically first | One primary handles writes. Read replicas scale reads. Sharding writes is hard (see [Chapter 23](23-scaling-database-architecture.md)) |
+| JOIN-heavy queries need care | Correct indexes and query shape matter as data grows |
+| Highly variable document shapes fit less naturally | JSONB helps, but it isn't a reason to stop modelling (see [Chapter 14](14-jsonb-arrays-search-extensions.md)) |
+
+### PostgreSQL vs other relational databases
+
+| | PostgreSQL | MySQL | SQL Server / Oracle |
+|---|---|---|---|
+| Licence | Open source (PostgreSQL licence) | Open source (GPL) + commercial | Commercial |
+| Standards compliance | Very high | Good | High |
+| Data types | Rich: `JSONB`, arrays, ranges, `UUID`, enums, custom types | Fewer; JSON (not binary-indexed like JSONB) | Rich, vendor-specific |
+| Extensions | `pg_trgm`, `PostGIS`, `pgvector`, `pg_stat_statements`, … | Limited | Vendor features |
+| Concurrency model | MVCC (readers don't block writers) | MVCC (InnoDB) | Locking + snapshot options |
+| Typical choice when | You want correctness, advanced SQL and flexible types | Simple, read-heavy web workloads | Enterprise ecosystems |
+
+### PostgreSQL vs NoSQL (MongoDB)
+
+| | PostgreSQL | MongoDB |
+|---|---|---|
+| Data model | Tables + relations | Documents in collections |
+| Schema | Enforced by the database | Flexible (optionally validated) |
+| Relationships | First-class: FKs + JOINs | Embedding or manual references + `$lookup` |
+| Transactions | Core feature since day one | Multi-document transactions since 4.0, with more caveats |
+| Flexible fields | `JSONB` column | Native |
+| Horizontal write scaling | Harder (partitioning, Citus, app-level sharding) | Built-in sharding |
+
+**Rule of thumb:** if your data is relational (users → orders → items → payments) and correctness matters (money, inventory), PostgreSQL is the default. Use JSONB inside PostgreSQL for the genuinely flexible parts rather than choosing a document database for the whole system.
+
+---
+
+## Part B — MongoDB → PostgreSQL mental model
+
 
 The most important chapter for anyone coming from MongoDB.
 
@@ -291,7 +291,7 @@ ORDER BY id
 LIMIT 20;
 ```
 
-(Covered in depth later in Part 2.)
+(Keyset pagination is covered in depth in [Chapter 12 §4–6](12-advanced-query-optimization.md).)
 
 ### 11. Aggregation
 
@@ -488,4 +488,41 @@ Design the PostgreSQL equivalent:
 7. Query to get all orders of a particular user
 8. Query to get each user's total order amount
 
-Next: **Chapter 2 — PostgreSQL Tables, Data Types & CRUD**.
+
+<details>
+<summary>Answers</summary>
+
+```sql
+CREATE TABLE users (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,   -- 3. primary key
+    name        VARCHAR(100) NOT NULL,
+    email       VARCHAR(255) NOT NULL UNIQUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE orders (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id),               -- 4. foreign key
+    amount      NUMERIC(12,2) NOT NULL CHECK (amount >= 0),         -- 5. NUMERIC, never FLOAT, for money
+    status      VARCHAR(20) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()                  -- 6. TIMESTAMPTZ (time zone aware)
+);
+
+-- 7. All orders of a particular user
+SELECT * FROM orders WHERE user_id = 42 ORDER BY created_at DESC;
+
+-- 8. Each user's total order amount (users with no orders show 0)
+SELECT u.id, u.name, COALESCE(SUM(o.amount), 0) AS total_amount
+FROM users u
+LEFT JOIN orders o ON o.user_id = u.id
+GROUP BY u.id, u.name;
+```
+
+`UUID` is an equally valid choice for the primary keys ([Chapter 7 §4–6](07-production-schema-design.md)). Also add `CREATE INDEX ON orders(user_id);`, because PostgreSQL doesn't index foreign keys automatically.
+
+</details>
+
+---
+
+<!-- nav -->
+[Index](index.md) · [02 Tables, Data Types & CRUD →](02-tables-datatypes-crud.md)

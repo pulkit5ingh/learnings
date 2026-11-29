@@ -1,4 +1,4 @@
-# Chapter 6 — Transactions, ACID & Concurrency
+# Chapter 8 — Transactions, ACID, Concurrency & MVCC
 
 One of the most important chapters for a Tech Lead interview.
 
@@ -135,7 +135,7 @@ One reason databases use mechanisms such as **WAL — Write-Ahead Logging**.
 
 > What happens if the server crashes after COMMIT?
 
-PostgreSQL uses Write-Ahead Logging (WAL) so committed changes can be recovered after a crash. (WAL, replication and recovery covered later.)
+PostgreSQL uses Write-Ahead Logging (WAL) so committed changes can be recovered after a crash. (WAL, replication and recovery: [Chapter 22 §12](22-roles-permissions-tooling.md), [Chapter 23](23-scaling-database-architecture.md), [Chapter 24](24-production-postgresql-typeorm.md).)
 
 ---
 
@@ -305,7 +305,7 @@ If another transaction already bumped `version` to `6`, this update affects `0 r
 
 ## 17. Isolation levels
 
-PostgreSQL: `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`. It also recognizes `READ UNCOMMITTED`, but treats it effectively as `READ COMMITTED`. The important three for interviews: `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`.
+PostgreSQL: `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`. It also recognizes `READ UNCOMMITTED`, but treats it effectively as `READ COMMITTED`. The important three for interviews: `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`. How PostgreSQL implements them (snapshots and row versions) is explained in §26.
 
 ---
 
@@ -433,6 +433,102 @@ Then check `affectedRows === 1`. Better than `SELECT stock → Node.js checks st
 
 ---
 
+## 26. Under the hood: MVCC
+
+How does PostgreSQL give each transaction its own consistent view without locking readers? **MVCC: Multi-Version Concurrency Control.**
+
+An `UPDATE` never overwrites a row in place. It writes a **new row version** (a *tuple*) and marks the old one as expired:
+
+```text
+UPDATE users SET name = 'Pulkit' WHERE id = 1;
+
+tuple v1: (1, 'John')    xmin = 100, xmax = 205   ← expired by transaction 205
+tuple v2: (1, 'Pulkit')  xmin = 205, xmax = —     ← created by transaction 205
+```
+
+- `xmin`: the transaction that created the version.
+- `xmax`: the transaction that deleted or replaced it.
+
+Every transaction (or statement, under `READ COMMITTED`) takes a **snapshot**: the list of transactions that had committed when it started. A tuple is visible if its creator committed before the snapshot and it wasn't expired by a transaction visible in that snapshot.
+
+You can see the hidden columns yourself:
+
+```sql
+SELECT xmin, xmax, id, name FROM users WHERE id = 1;
+```
+
+What this explains:
+
+| Behaviour | Why |
+|---|---|
+| Readers don't block writers, and writers don't block readers | A reader just picks the version visible in its snapshot |
+| `READ COMMITTED` sees new data per statement | A new snapshot is taken for each statement (§18) |
+| `REPEATABLE READ` sees a frozen view | One snapshot for the whole transaction (§19) |
+| `ROLLBACK` is instant | The new tuples are just never marked committed |
+| Writers still block writers | Two transactions updating the **same** row must queue, since only one can create the next version ([Chapter 9](09-advanced-concurrency-locking.md)) |
+
+---
+
+## 27. The cost of MVCC: dead tuples and VACUUM
+
+Old versions don't disappear on their own. Once no running transaction can still see them, they become **dead tuples**, which take up space in the table and its indexes.
+
+```text
+UPDATE a row 1,000 times  →  1 live tuple + up to 999 dead tuples
+DELETE 1M rows            →  1M dead tuples; the table file doesn't shrink yet
+```
+
+**VACUUM** reclaims dead tuples so the space can be reused. **Autovacuum** runs it automatically in the background, based on how many rows changed.
+
+```sql
+-- How many dead tuples, and when was the table last vacuumed?
+SELECT relname, n_live_tup, n_dead_tup, last_autovacuum, last_autoanalyze
+FROM pg_stat_user_tables
+ORDER BY n_dead_tup DESC;
+```
+
+| Command | Does |
+|---|---|
+| `VACUUM orders;` | Marks dead-tuple space reusable and updates the visibility map. Doesn't block reads or writes |
+| `VACUUM ANALYZE orders;` | The same, plus refreshes planner statistics |
+| `VACUUM FULL orders;` | Rewrites the table to shrink the file. **Takes an exclusive lock**, so avoid it on busy production tables |
+
+When cleanup can't keep up, the table and indexes **bloat**: queries read more pages to find the same live rows. Bloat in production is covered in [Chapter 24 §30](24-production-postgresql-typeorm.md).
+
+VACUUM also prevents **transaction ID wraparound**. Transaction IDs are 32-bit, and old tuples must be "frozen" before the counter wraps. Never disable autovacuum.
+
+---
+
+## 28. Why long transactions hurt everyone
+
+VACUUM can only remove a dead tuple once **no** open transaction might still need it. One forgotten transaction holds back cleanup for the **whole database**:
+
+```text
+09:00  BEGIN; SELECT ...;     -- a script or psql session left open ("idle in transaction")
+09:00–17:00                   -- millions of updates elsewhere; none of the dead tuples can be removed
+```
+
+Symptoms: growing bloat, slower queries, and autovacuum running constantly without making progress.
+
+```sql
+-- Find long-running and idle-in-transaction sessions
+SELECT pid, state, now() - xact_start AS xact_age, left(query, 60) AS query
+FROM pg_stat_activity
+WHERE xact_start IS NOT NULL
+ORDER BY xact_age DESC;
+```
+
+Safeguards:
+
+```sql
+ALTER DATABASE mydb SET idle_in_transaction_session_timeout = '60s';
+ALTER DATABASE mydb SET statement_timeout = '30s';   -- per-app value, tune carefully
+```
+
+This is the deeper reason behind §11's rule ("keep transactions short"): long transactions hold locks **and** block cleanup.
+
+---
+
 ## Interview checkpoint
 
 ### Q1
@@ -466,8 +562,28 @@ Difference between optimistic locking and pessimistic locking?
 ### Q5
 In a TypeORM transaction, why use `manager.save(...)` instead of a globally injected repository?
 
+
+### Q6
+What is MVCC? Why can a long-running "idle in transaction" session make the whole database slower?
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — **Atomicity:** all statements in the transaction happen, or none do. **Consistency:** a transaction moves the database from one valid state to another, and constraints are never left violated. **Isolation:** concurrent transactions don't see each other's half-finished work (to the degree the isolation level promises). **Durability:** once `COMMIT` returns, the change survives a crash, because it's in the WAL on disk.
+
+**Q2** — Read → check in Node.js → write is a race. Two requests both read `balance = 1500`, both pass the check, and both save `500`: a lost update, or the balance can go negative. Fixes: an atomic `UPDATE accounts SET balance = balance - 1000 WHERE id = $1 AND balance >= 1000` with an affected-rows check, a `SELECT ... FOR UPDATE` inside a transaction, or optimistic locking with a `version` column.
+
+**Q3** — Inside a transaction, it reads account `123` and takes a **row lock**. Other transactions that try to `UPDATE`, `DELETE` or `SELECT ... FOR UPDATE` that row wait until this transaction commits or rolls back. Plain `SELECT`s still read it (MVCC). Outside an explicit transaction the lock is released immediately, which makes it useless.
+
+**Q4** — Pessimistic: lock first (`FOR UPDATE`), others wait. Best for high contention. Optimistic: no lock. Detect the conflict at write time with `WHERE version = $old`, and retry or fail if 0 rows changed. Best when conflicts are rare.
+
+**Q5** — The injected repository uses a **different connection** from the pool, so its writes happen outside the transaction: they aren't rolled back on failure and don't see the transaction's uncommitted rows. `manager` (or `queryRunner.manager`) is bound to the transaction's connection.
+
+**Q6** — MVCC means updates create new row versions, and each transaction reads from a snapshot. VACUUM can only remove old versions once no open transaction might still need them. A session left "idle in transaction" pins its snapshot, so dead tuples pile up across **all** tables. That causes bloat, slower scans and autovacuum running constantly without progress. Mitigate with `idle_in_transaction_session_timeout` and short transactions.
+
+</details>
+
 ---
 
-## Next chapter
-
-**Chapter 7 — Indexes & Query Performance**: B-Tree, composite indexes, unique indexes, partial indexes, GIN, JSONB indexes, index order, covering indexes, `EXPLAIN`, `EXPLAIN ANALYZE`, Sequential Scan vs Index Scan — and how to answer "this PostgreSQL query is taking 5 seconds in production, how would you debug and optimize it?"
+<!-- nav -->
+[← 07 Production Schema Design](07-production-schema-design.md) · [Index](index.md) · [09 Concurrency & Locking →](09-advanced-concurrency-locking.md)

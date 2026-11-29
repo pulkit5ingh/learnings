@@ -1,8 +1,30 @@
-# PostgreSQL Learning Roadmap
+# PostgreSQL Learning Roadmap (external reference)
 
-> Find the detailed version at [roadmap.sh](https://roadmap.sh/postgresql-dba)
+> **This is a general PostgreSQL DBA topic outline based on [roadmap.sh](https://roadmap.sh/postgresql-dba). It isn't the course.** The course is in [index.md](index.md). Use this page to see which course chapter covers each roadmap area, and which areas are DBA-only and outside the course's backend focus.
 
 **Related:** [Backend](https://roadmap.sh/backend) | [MongoDB](https://roadmap.sh/mongodb) | [DevOps](https://roadmap.sh/devops)
+
+## Where each roadmap section is covered
+
+| Roadmap section | Course chapters |
+|---|---|
+| 1. Introduction | [01](01-introduction-mongodb-mental-model.md) |
+| 2. Object model & basic RDBMS concepts | [01](01-introduction-mongodb-mental-model.md), [02](02-tables-datatypes-crud.md), [05](05-nulls-views-constraints.md) |
+| 3. High-level database concepts (ACID, MVCC, normalization, WAL) | [06](06-relationships-database-design.md), [08](08-transactions-acid-mvcc.md) |
+| 4. Installation and setup | [docker-setup.md](docker-setup.md), [22](22-roles-permissions-tooling.md) (psql) |
+| 5. Learn SQL | [02](02-tables-datatypes-crud.md), [03](03-joins.md), [04](04-aggregations-groupby-having-subqueries-ctes.md), [05](05-nulls-views-constraints.md) |
+| 6. Advanced SQL | [13](13-window-functions-upsert-interview-queries.md), [14](14-jsonb-arrays-search-extensions.md), [15](15-views-functions-triggers.md) |
+| 7. Indexes and use cases | [10](10-indexes-query-performance.md), [14](14-jsonb-arrays-search-extensions.md) (GIN, trigram) |
+| 8. Configuring PostgreSQL | [24](24-production-postgresql-typeorm.md) (partly; mostly DBA scope) |
+| 9. Fine-grained tuning | DBA scope; planner statistics in [12](12-advanced-query-optimization.md) |
+| 10. Security | [22](22-roles-permissions-tooling.md) |
+| 11. Infrastructure (replication, pooling, backups, HA) | [22](22-roles-permissions-tooling.md), [23](23-scaling-database-architecture.md), [24](24-production-postgresql-typeorm.md) |
+| 12. Application skills (migrations, ORMs, queues) | [16–21](../../orms/typeorm/16-typeorm-fundamentals.md), [09](09-advanced-concurrency-locking.md) (`SKIP LOCKED` queues), [25](25-production-nestjs-project.md) |
+| 13. SQL optimization | [11](11-explain-analyze-query-optimization.md), [12](12-advanced-query-optimization.md) |
+| 14. Troubleshooting | [22](22-roles-permissions-tooling.md) §13, [24](24-production-postgresql-typeorm.md) |
+| 15. Low-level internals | [08](08-transactions-acid-mvcc.md) §26–28 (MVCC, VACUUM), [10](10-indexes-query-performance.md) §27 |
+| 16. Automation | DBA scope |
+| 17. Get involved | — |
 
 ---
 

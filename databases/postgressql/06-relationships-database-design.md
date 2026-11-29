@@ -1,4 +1,4 @@
-# Chapter 5 — PostgreSQL Relationships & Database Design
+# Chapter 6 — PostgreSQL Relationships & Database Design
 
 Moving from "I can write SQL" to "I can design a production database." Constantly comparing MongoDB embedding vs referencing with PostgreSQL relationships.
 
@@ -419,6 +419,45 @@ orders.user_id
 
 That's normalization.
 
+### The normal forms (1NF, 2NF, 3NF)
+
+Interviewers often ask for these by name. Each form builds on the previous one.
+
+**1NF — atomic values, no repeating groups.** Each column holds one value, and there are no `item1, item2, item3` columns.
+
+```text
+❌ orders(id, products = "Laptop, Mouse, Keyboard")
+❌ orders(id, product1, product2, product3)
+✅ orders(id, ...)  +  order_items(order_id, product_id, quantity)
+```
+
+**2NF — 1NF, and every non-key column depends on the *whole* primary key.** This only matters for composite keys.
+
+```text
+order_items(order_id, product_id, quantity, product_name)
+            └──── primary key ────┘
+```
+
+`quantity` depends on both `order_id` and `product_id`. `product_name` depends only on `product_id`, which is a **partial dependency**. Move it to `products`.
+
+**3NF — 2NF, and no non-key column depends on another non-key column** (no *transitive* dependency).
+
+```text
+users(id, name, pincode, city, state)
+```
+
+`city` and `state` depend on `pincode`, not directly on the user `id`. Strictly, 3NF moves them to `pincodes(pincode, city, state)`. In practice many teams keep addresses denormalised on purpose, which is fine as long as it's a deliberate choice.
+
+One-line summary often quoted in interviews: *every non-key column depends on "the key, the whole key, and nothing but the key."*
+
+| Form | Removes | Fix |
+|---|---|---|
+| 1NF | Lists or repeating columns in one row | Child table (`order_items`) |
+| 2NF | Columns depending on part of a composite key | Move to the table that owns that part |
+| 3NF | Columns depending on other non-key columns | Move to their own lookup table |
+
+BCNF and 4NF/5NF exist, but 3NF is the practical target for OLTP schemas. Denormalisation is a later, deliberate choice for performance or history ([Chapter 7 §2–3](07-production-schema-design.md)). One example: copying `unit_price` into `order_items` so old orders keep the price that was actually paid.
+
 ---
 
 ## 16. Why normalize
@@ -546,4 +585,71 @@ Identify:
 
 Think about the data model carefully before answering.
 
-Next: **Chapter 6 — Transactions & ACID**, one of the highest-value PostgreSQL interview topics.
+
+<details>
+<summary>Answers</summary>
+
+**Tables:** `users`, `addresses`, `restaurants`, `menu_items`, `orders`, `order_items`.
+
+```sql
+CREATE TABLE addresses (
+    id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id  BIGINT NOT NULL REFERENCES users(id),
+    line1    TEXT NOT NULL,
+    city     TEXT NOT NULL,
+    pincode  VARCHAR(10) NOT NULL
+);
+
+CREATE TABLE restaurants (
+    id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name  TEXT NOT NULL
+);
+
+CREATE TABLE menu_items (
+    id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    restaurant_id  BIGINT NOT NULL REFERENCES restaurants(id),
+    name           TEXT NOT NULL,
+    price          NUMERIC(10,2) NOT NULL CHECK (price >= 0)
+);
+
+CREATE TABLE food_orders (
+    id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id           BIGINT NOT NULL REFERENCES users(id),
+    restaurant_id     BIGINT NOT NULL REFERENCES restaurants(id),
+    -- snapshot of the delivery address at order time
+    delivery_line1    TEXT NOT NULL,
+    delivery_city     TEXT NOT NULL,
+    delivery_pincode  VARCHAR(10) NOT NULL,
+    address_id        BIGINT REFERENCES addresses(id) ON DELETE SET NULL,  -- optional link
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE food_order_items (
+    order_id           BIGINT NOT NULL REFERENCES food_orders(id),
+    menu_item_id       BIGINT NOT NULL REFERENCES menu_items(id),
+    quantity           INTEGER NOT NULL CHECK (quantity > 0),
+    price_at_purchase  NUMERIC(10,2) NOT NULL,
+    PRIMARY KEY (order_id, menu_item_id)
+);
+```
+
+**Relationships**
+
+| Relationship | Type | Implemented by |
+|---|---|---|
+| User → addresses | 1:N | `addresses.user_id` |
+| User → orders | 1:N | `orders.user_id` |
+| Restaurant → menu items | 1:N | `menu_items.restaurant_id` |
+| Restaurant → orders | 1:N | `orders.restaurant_id` |
+| Orders ↔ menu items | N:M | junction table `order_items` |
+
+**`price_at_purchase`** belongs on `order_items`, the junction table. It's a fact about *this item in this order*, not about the menu item, whose price will change.
+
+**Address change:** no. The old order must keep the address it was actually delivered to. Either copy the address fields onto the order (shown above), or make addresses immutable (edit = insert a new row) and reference the row. A plain mutable FK to `addresses` would silently rewrite history.
+
+</details>
+
+---
+
+<!-- nav -->
+[← 05 NULLs, Views & Constraints](05-nulls-views-constraints.md) · [Index](index.md) · [07 Production Schema Design →](07-production-schema-design.md)

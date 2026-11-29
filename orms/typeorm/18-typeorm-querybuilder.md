@@ -1,4 +1,4 @@
-# Chapter 13 — TypeORM QueryBuilder
+# Chapter 18 — TypeORM QueryBuilder
 
 Where TypeORM becomes much more powerful. With SQL already understood, think of QueryBuilder as: writing SQL using TypeScript while letting TypeORM handle entity mapping and parameters.
 
@@ -289,7 +289,7 @@ const orders = await orderRepository
   .getMany();
 ```
 
-Conceptually `OFFSET 20 LIMIT 20`. Large OFFSET values can become expensive (e.g. `OFFSET 1,000,000`) — for large datasets, cursor/keyset pagination is usually preferable (see [Chapter 3 §21](03-tables-datatypes-crud.md)).
+Conceptually `OFFSET 20 LIMIT 20`. Large OFFSET values can become expensive (e.g. `OFFSET 1,000,000`) — for large datasets, cursor/keyset pagination is usually preferable (see [Chapter 2 §21](../../databases/postgressql/02-tables-datatypes-crud.md)).
 
 ---
 
@@ -429,7 +429,7 @@ ORDER BY SUM(order.amount) DESC
 LIMIT 10;
 ```
 
-Combines JOIN + WHERE + SUM + GROUP BY + ORDER BY + LIMIT — the exact PostgreSQL concepts already covered in [Chapter 4](04-aggregations-groupby-having-subqueries-ctes.md).
+Combines JOIN + WHERE + SUM + GROUP BY + ORDER BY + LIMIT — the exact PostgreSQL concepts already covered in [Chapter 4](../../databases/postgressql/04-aggregations-groupby-having-subqueries-ctes.md).
 
 ---
 
@@ -447,7 +447,7 @@ Then run `EXPLAIN ANALYZE` on the SQL it produces:
 TypeORM → Generated SQL → EXPLAIN ANALYZE → Execution plan → Indexes/joins/scans → Optimization
 ```
 
-Exactly how a senior backend engineer approaches ORM performance (see [Chapter 8](08-explain-analyze-query-optimization.md)).
+Exactly how a senior backend engineer approaches ORM performance (see [Chapter 11](../../databases/postgressql/11-explain-analyze-query-optimization.md)).
 
 ---
 
@@ -487,7 +487,7 @@ The progression from developer → senior engineer → tech lead.
 
 ---
 
-## Chapter 13 interview checkpoint
+## Chapter 18 interview checkpoint
 
 ### Q1
 Difference between `getMany()` and `getRawMany()`?
@@ -516,8 +516,56 @@ looks simple but is slow in production. What would you investigate before changi
 Generated SQL → EXPLAIN ANALYZE → Indexes → Row counts → JOIN strategy → Data volume → N+1 → Network / serialization
 ```
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — `getMany()` returns hydrated **entities**: only entity columns, mapped to properties, with relations nested. `getRawMany()` returns **plain rows** with the aliased column names you selected. Use it for aggregates (`SUM`, `COUNT`) and computed columns that don't belong to an entity.
+
+**Q2** — Always pass values as **parameters**: `.where('u.email = :email', { email })`. Never interpolate user input into the SQL string. For dynamic **identifiers** (sort column, direction), which can't be parameters, map input against an allow-list.
+
+**Q3**
+
+```ts
+const users = await userRepo
+  .createQueryBuilder('u')
+  .where(qb => {
+    const sub = qb.subQuery()
+      .select('1')
+      .from(Order, 'o')
+      .where('o.userId = u.id')
+      .andWhere('o.status = :status')
+      .getQuery();
+    return `EXISTS ${sub}`;
+  })
+  .setParameter('status', 'PAID')
+  .getMany();
+```
+
+Or `innerJoin('u.orders', 'o', 'o.status = :status', { status: 'PAID' }).distinct(true)`. `EXISTS` avoids duplicate users without needing `DISTINCT`.
+
+**Q4** — It becomes `OFFSET 1000000 LIMIT 20`, so PostgreSQL reads and discards a million rows on every request. It gets slower the deeper you go, and results shift if rows are inserted in between. Use keyset pagination: `.where('(o.createdAt, o.id) < (:createdAt, :id)', cursor).orderBy('o.createdAt', 'DESC').addOrderBy('o.id', 'DESC').take(20)`. Also note that with joined relations TypeORM's `skip/take` runs extra queries.
+
+**Q5**
+
+```ts
+const SORTABLE = { createdAt: 'o.createdAt', amount: 'o.amount' } as const;
+
+const qb = orderRepo.createQueryBuilder('o');
+if (dto.status)    qb.andWhere('o.status = :status', { status: dto.status });
+if (dto.minAmount) qb.andWhere('o.amount >= :minAmount', { minAmount: dto.minAmount });
+qb.orderBy(SORTABLE[dto.sortBy] ?? 'o.createdAt', dto.order === 'ASC' ? 'ASC' : 'DESC')
+  .addOrderBy('o.id', 'DESC')
+  .take(Math.min(dto.limit ?? 20, 100));
+```
+
+Use `andWhere` per optional filter (never string-concatenate), an allow-list for the sort column, a capped page size, and a validated DTO.
+
+**Q6** — Follow the path given in the question. Log the **generated SQL**: is it one JOIN, or N+1? `EXPLAIN ANALYZE` it. Check for an **index on `orders.user_id`**. Check **row counts**: no `WHERE`/`take`, so it may load every user and every order. With 1:N joins, rows multiply and hydrating them is CPU-heavy in Node. Then check the network and JSON serialization of a huge payload. The usual fixes are pagination, selecting only needed columns, a separate batched query for orders, or an aggregated query instead of full entities.
+
+</details>
+
 ---
 
-## Next: Chapter 14 — TypeORM Transactions & Concurrency
-
-Connecting directly to the PostgreSQL transaction chapter ([Chapter 6](06-transactions-acid-concurrency.md)) with real examples: payment → wallet → inventory → idempotency → row locking → `QueryRunner` → isolation levels → optimistic/pessimistic locking → preventing double payments/orders.
+<!-- nav -->
+[← 17 TypeORM Relationships](17-typeorm-relationships.md) · [Index](../../databases/postgressql/index.md) · [19 TypeORM Transactions →](19-typeorm-transactions-concurrency.md)

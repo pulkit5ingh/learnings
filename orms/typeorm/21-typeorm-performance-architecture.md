@@ -1,4 +1,4 @@
-# Chapter 16 — TypeORM Performance & Production Architecture
+# Chapter 21 — TypeORM Performance & Production Architecture
 
 Combining PostgreSQL + TypeORM + backend architecture. Not "how do I make TypeORM faster?" but: how do I design a TypeORM-based service that remains fast and predictable as traffic and data grow?
 
@@ -134,7 +134,7 @@ ON orders(user_id, status);
 export class Order { ... }
 ```
 
-Don't create indexes just because a column exists — indexes have costs (see [Chapter 7](07-indexes-query-performance.md)).
+Don't create indexes just because a column exists — indexes have costs (see [Chapter 10](../../databases/postgressql/10-indexes-query-performance.md)).
 
 ---
 
@@ -246,7 +246,7 @@ await dataSource.transaction(async manager => {
 });
 ```
 
-Ties up a DB connection while waiting on the network (see [Chapter 14 §6](14-typeorm-transactions-concurrency.md)).
+Ties up a DB connection while waiting on the network (see [Chapter 19 §6](19-typeorm-transactions-concurrency.md)).
 
 ---
 
@@ -274,7 +274,7 @@ Endpoint goes from 2s to 8s:
 API latency → DB query duration → slow query → EXPLAIN ANALYZE
 ```
 
-Then check: Seq Scan? Bad JOIN? Wrong row estimates? Missing index? Huge sort? Large result? Lock wait? (Connects directly to [Chapter 8](08-explain-analyze-query-optimization.md).)
+Then check: Seq Scan? Bad JOIN? Wrong row estimates? Missing index? Huge sort? Large result? Lock wait? (Connects directly to [Chapter 11](../../databases/postgressql/11-explain-analyze-query-optimization.md).)
 
 ---
 
@@ -564,7 +564,7 @@ Surrounded by: indexes, transactions, locks, migrations, caching, connection poo
 
 ---
 
-## Chapter 16 interview questions
+## Chapter 21 interview questions
 
 ### Q1
 An endpoint returns 10,000 users and their orders, taking 5 seconds. What would you investigate first?
@@ -590,8 +590,25 @@ When would you use `repository.find()` vs QueryBuilder vs raw SQL?
 
 Hint: `10 × 100 = ?` Also consider query duration, connection utilization, CPU, memory, locks, pool wait time.
 
+
+<details>
+<summary>Answers</summary>
+
+**Q1** — First, why does one endpoint return 10,000 users with orders at all? Add pagination and select only the needed fields. Then log the generated SQL: N+1 (10,001 queries), or one huge JOIN with row multiplication? `EXPLAIN ANALYZE` it and check for an index on `orders.user_id`. Measure where the 5s goes: DB time vs entity hydration in Node vs JSON serialization and payload size.
+
+**Q2** — No filter or limit: it loads **all** users and all their orders. The JOIN multiplies rows (a user with 500 orders becomes 500 rows), TypeORM hydrates every row into entities (CPU and memory), and the response is huge. Without an index on `orders.user_id`, the join itself is slow too.
+
+**Q3** — Yes. N+1 costs round trips: many small queries, each with network latency and pool usage. One huge JOIN costs duplicated data: wide, multiplied rows, more memory and slow hydration, especially when joining several 1:N relations (a cartesian product). Often the best answer is in between: one query for the parent rows and one batched `WHERE user_id IN (...)` query for the children.
+
+**Q4** — Each PostgreSQL connection is a separate process with its own memory. Past roughly CPU cores × 2–4 active queries, they compete for CPU, locks and I/O, and context switching makes **everything** slower. A larger pool also lets more slow queries pile up instead of queueing in the app. A smaller pool plus PgBouncer is usually faster ([Chapter 23 §3–6](../../databases/postgressql/23-scaling-database-architecture.md)).
+
+**Q5** — `find()` / repository methods for simple CRUD and filtering on one entity with simple relations. QueryBuilder for dynamic filters, joins with conditions, aggregates, subqueries and pagination that are still entity-shaped. Parameterized raw SQL for PostgreSQL-specific features (CTEs, window functions, `ON CONFLICT ... DO UPDATE` with complex logic, `FOR UPDATE SKIP LOCKED`, JSONB operators) or when you need precise control over the plan.
+
+**Q6** — `10 × 100 = 1,000` potential connections against a typical `max_connections` of 100–500, each a backend process using memory. Check `pg_stat_activity`: how many are actually active vs idle? Look at CPU and memory on the DB host, lock waits, slow queries holding connections (`pg_stat_statements`), and pool wait time in the app. Fix by shrinking the per-instance pools (e.g. 10–20), putting PgBouncer in transaction mode in front, fixing the slow queries, and keeping transactions short.
+
+</details>
+
 ---
 
-## Next → Chapter 17 — Advanced PostgreSQL for Backend Engineers
-
-CTEs → Window Functions → JSONB → ARRAY → full-text search → PostgreSQL-specific indexes → UPSERT → locking patterns → materialized views → partitioning → database functions → triggers → advanced pagination.
+<!-- nav -->
+[← 20 TypeORM Migrations](20-typeorm-migrations-production.md) · [Index](../../databases/postgressql/index.md) · [22 Roles, psql & Tooling →](../../databases/postgressql/22-roles-permissions-tooling.md)

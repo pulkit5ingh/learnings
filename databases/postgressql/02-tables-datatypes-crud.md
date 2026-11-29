@@ -589,4 +589,34 @@ const user = await userRepository.findOne({
 });
 ```
 
-Next: **Chapter 3 — SQL JOINs** (`INNER JOIN`, `LEFT JOIN`, `RIGHT JOIN`, `FULL JOIN`, and mentally converting MongoDB `$lookup` pipelines into SQL).
+
+<details>
+<summary>Answers</summary>
+
+**Q1**
+
+```sql
+SELECT * FROM users WHERE age >= 25 AND is_active = true;
+```
+
+**Q2** — `email = NULL` is never true, because any comparison with `NULL` is `UNKNOWN`. Use `WHERE email IS NULL` ([Chapter 5](05-nulls-views-constraints.md)).
+
+**Q3**
+
+```sql
+SELECT user_id, SUM(amount) AS total_amount
+FROM orders
+GROUP BY user_id
+HAVING SUM(amount) > 10000;
+```
+
+**Q4** — There's no `WHERE`, so it deactivates **every** user. In production: always write the `WHERE` first, run the same condition as a `SELECT` to check the row count, wrap manual fixes in `BEGIN; ... ROLLBACK/COMMIT;`, and use `RETURNING` to see what changed.
+
+**Q5** — It runs `SELECT ... FROM users WHERE email = $1 LIMIT 1` and returns the first matching `User` entity, or `null` if there's none. With a `UNIQUE` index on `email` this is a fast index lookup.
+
+</details>
+
+---
+
+<!-- nav -->
+[← 01 Introduction & Mental Model](01-introduction-mongodb-mental-model.md) · [Index](index.md) · [03 JOINs →](03-joins.md)
